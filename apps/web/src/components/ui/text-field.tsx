@@ -1,8 +1,8 @@
 import type { LucideIcon } from 'lucide-react'
-import { useId, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useId, type ComponentProps, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 
-interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'id'> {
+interface TextFieldProps extends Omit<ComponentProps<'input'>, 'id'> {
   label: string
   icon?: LucideIcon
   labelAction?: ReactNode
@@ -52,7 +52,7 @@ export function TextField({
           id={id}
           aria-invalid={error ? true : ariaInvalid}
           aria-describedby={[describedBy, error && errorId].filter(Boolean).join(' ') || undefined}
-          className="h-full min-w-0 flex-1 bg-transparent text-body text-ink outline-none placeholder:text-ink-3"
+          className="h-full min-w-0 flex-1 bg-transparent text-body text-ink outline-none placeholder:text-ink-3 [&[type=password]]:tracking-[2px]"
         />
         {trailing}
       </div>

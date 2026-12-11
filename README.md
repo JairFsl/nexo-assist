@@ -17,7 +17,21 @@ pnpm dev
 
 O `pnpm dev` sobe a interface em http://localhost:3000 e o serviço de chamados em http://localhost:4000. Na primeira subida, o serviço cria o banco SQLite em `apps/tickets-service/data/` e o popula com os dados de exemplo. As datas dos dados de exemplo são relativas ao dia em que são criados ("vencido", "resolvido há 3 dias"), então rode `pnpm db:seed` antes de uma demonstração para recriá-los.
 
-Por enquanto a interface tem só a página de componentes, em http://localhost:3000/dev/ui (disponível apenas em desenvolvimento). A tela de login chega na fase 2.
+Abra http://localhost:3000 e entre com um dos usuários de exemplo. **Qualquer senha funciona.**
+
+| E-mail                       | Papel       | Observação                                                   |
+| ---------------------------- | ----------- | ------------------------------------------------------------ |
+| `ana.souza@nexo.com.br`      | Funcionária | Financeiro, Windows 11; 3 chamados abertos (um vencido)      |
+| `carla.mendes@nexo.com.br`   | Funcionária | Comercial, Windows 10; chamado do SAP resolvido há 4 dias    |
+| `bruno.tavares@nexo.com.br`  | Funcionário | Operações; chamado resolvido há 10 dias (fora da reabertura) |
+| `diego.ramos@nexo.com.br`    | Funcionário | Marketing, macOS                                             |
+| `elisa.prado@nexo.com.br`    | Funcionária | Recursos Humanos, Windows 10                                 |
+| `fabio.nunes@nexo.com.br`    | Funcionário | Jurídico                                                     |
+| `gabriela.rocha@nexo.com.br` | Funcionária | Logística                                                    |
+| `rafael.lima@nexo.com.br`    | Analista N2 | Console do analista                                          |
+| `juliana.costa@nexo.com.br`  | Analista N1 | Console do analista                                          |
+
+A página de componentes de interface fica em http://localhost:3000/dev/ui (só em desenvolvimento).
 
 O `.env.example` já vem com valores que funcionam localmente, inclusive a simulação do sistema de chamados instável (erros e indisponibilidades de alguns segundos). Para desligar a simulação, zere as variáveis `TICKETS_FAILURE_RATE`, `TICKETS_LOST_RESPONSE_RATE`, `TICKETS_LATENCY_MS` e `TICKETS_OUTAGE_EVERY_S`.
 

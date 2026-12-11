@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test'
+import { E2E_SESSION_SECRET } from './e2e/session-secret'
 
 const port = 3100
 
@@ -20,7 +21,8 @@ export default defineConfig({
   ],
   webServer: {
     command: `pnpm next dev --port ${port}`,
-    url: `http://localhost:${port}/dev/ui`,
-    reuseExistingServer: !process.env.CI,
+    url: `http://localhost:${port}/entrar`,
+    reuseExistingServer: false,
+    env: { SESSION_SECRET: E2E_SESSION_SECRET },
   },
 })
