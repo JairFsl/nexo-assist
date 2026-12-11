@@ -1,0 +1,15 @@
+@import 'tailwindcss';
+@import '../styles/tokens.css';
+@import '../styles/theme.css';
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    @apply bg-paper font-sans text-ink;
+    line-height: normal;
+  }
+}

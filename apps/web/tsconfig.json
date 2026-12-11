@@ -1,0 +1,8 @@
+{
+  "extends": "@nexo/config/tsconfig/nextjs.json",
+  "compilerOptions": {
+    "paths": { "@/*": ["./src/*"] }
+  },
+  "include": ["next-env.d.ts", ".next/types/**/*.ts", "src", "e2e", "*.config.ts"],
+  "exclude": ["node_modules"]
+}

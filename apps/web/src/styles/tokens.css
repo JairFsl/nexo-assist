@@ -1,0 +1,22 @@
+/* Gerado por `pnpm design:tokens` a partir de docs/nexo.pen. Não edite manualmente. */
+@theme {
+  --color-primary: #0285F7;
+  --color-primary-soft: #0285F712;
+  --color-primary-text: #0069C7;
+  --color-success: #00BD6C;
+  --color-success-soft: #00BD6C14;
+  --color-success-text: #00804A;
+  --color-warning: #F5A500;
+  --color-warning-soft: #F5A50018;
+  --color-warning-text: #946300;
+  --color-danger: #EE343B;
+  --color-danger-soft: #EE343B12;
+  --color-danger-text: #C4161D;
+  --color-paper: #FFFFFF;
+  --color-desk: #F6F7F9;
+  --color-ink: #1B2431;
+  --color-ink-2: #3D4656;
+  --color-ink-3: #5B6472;
+  --color-rule: #E6E8EC;
+  --color-cta: #0062C4;
+}
