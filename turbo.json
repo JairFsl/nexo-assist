@@ -13,8 +13,12 @@
     "typecheck": {
       "dependsOn": ["^typecheck"]
     },
-    "lint": {},
-    "test": {},
+    "lint": {
+      "dependsOn": ["^typecheck"]
+    },
+    "test": {
+      "dependsOn": ["^typecheck"]
+    },
     "test:e2e": {
       "cache": false
     }

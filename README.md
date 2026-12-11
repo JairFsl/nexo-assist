@@ -11,10 +11,15 @@ Pré-requisitos: Node.js 22.12+ (recomendado 24, ver `.nvmrc`) e o corepack, que
 ```bash
 corepack enable
 pnpm install
+cp .env.example .env
 pnpm dev
 ```
 
-Por enquanto só existe a página de componentes de interface, em http://localhost:3000/dev/ui (disponível apenas em desenvolvimento). A tela de login, em http://localhost:3000, chega na fase 2.
+O `pnpm dev` sobe a interface em http://localhost:3000 e o serviço de chamados em http://localhost:4000. Na primeira subida, o serviço cria o banco SQLite em `apps/tickets-service/data/` e o popula com os dados de exemplo. As datas dos dados de exemplo são relativas ao dia em que são criados ("vencido", "resolvido há 3 dias"), então rode `pnpm db:seed` antes de uma demonstração para recriá-los.
+
+Por enquanto a interface tem só a página de componentes, em http://localhost:3000/dev/ui (disponível apenas em desenvolvimento). A tela de login chega na fase 2.
+
+O `.env.example` já vem com valores que funcionam localmente, inclusive a simulação do sistema de chamados instável (erros e indisponibilidades de alguns segundos). Para desligar a simulação, zere as variáveis `TICKETS_FAILURE_RATE`, `TICKETS_LOST_RESPONSE_RATE`, `TICKETS_LATENCY_MS` e `TICKETS_OUTAGE_EVERY_S`.
 
 ## Scripts
 
@@ -29,6 +34,7 @@ Por enquanto só existe a página de componentes de interface, em http://localho
 | `pnpm test:e2e`      | Testes de ponta a ponta (Playwright)                              |
 | `pnpm format`        | Formata o código com Prettier                                     |
 | `pnpm format:check`  | Verifica a formatação sem alterar arquivos                        |
+| `pnpm db:seed`       | Recria os chamados de exemplo no serviço de chamados              |
 | `pnpm design:tokens` | Regenera os tokens de cor a partir do protótipo (`docs/nexo.pen`) |
 | `pnpm design:specs`  | Regenera as especificações de cada tela em `docs/design-specs/`   |
 
@@ -37,10 +43,14 @@ Antes do primeiro `pnpm test:e2e`, instale o navegador: `pnpm --filter @nexo/web
 ## Estrutura
 
 ```
-apps/web          Interface (Next.js) e backend da interface
-packages/config   Configurações compartilhadas de TypeScript e ESLint
-tools/pen         Leitura do protótipo do Pencil: tokens e especificações das telas
-docs/             PRD, protótipo, plano, decisões e especificações das telas
+apps/web                 Interface (Next.js) e backend da interface
+apps/tickets-service     Serviço de chamados simulado (Hono + SQLite), com falhas injetáveis
+packages/domain          Regras do service desk: prioridade, prazos úteis, reabertura, duplicidade
+packages/tickets-client  Cliente do serviço de chamados: timeout, retry, idempotência, erros tipados
+packages/help-center     Artigos da central de ajuda e busca
+packages/config          Configurações compartilhadas de TypeScript e ESLint
+tools/pen                Leitura do protótipo do Pencil: tokens e especificações das telas
+docs/                    PRD, protótipo, plano, decisões e especificações das telas
 ```
 
 ## Principais decisões

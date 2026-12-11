@@ -15,6 +15,7 @@
     "check": "turbo run typecheck lint test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "db:seed": "pnpm --filter @nexo/tickets-service db:seed",
     "design:tokens": "pnpm --filter @nexo/pen-tools tokens",
     "design:specs": "pnpm --filter @nexo/pen-tools specs"
   },
