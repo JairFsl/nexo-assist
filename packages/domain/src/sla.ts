@@ -41,3 +41,9 @@ export function ticketSla(
     target: SLA_TARGETS[ticket.priority].label,
   }
 }
+
+/** Whether an open ticket is past its SLA at `now`. */
+export const isOverdue = (
+  ticket: Pick<Ticket, 'priority' | 'status' | 'slaStartedAt'>,
+  now: Date,
+): boolean => ticketSla(ticket, now)?.overdue ?? false

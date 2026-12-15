@@ -1,10 +1,11 @@
 import { z } from 'zod'
-import { ImpactSchema, type Priority } from './ticket'
+import { ImpactSchema, TicketTypeSchema, type Priority } from './ticket'
 
 export const SeveritySchema = z.enum(['parado', 'atrapalha', 'sem_urgencia'])
 export type Severity = z.infer<typeof SeveritySchema>
 
 export const PriorityAssessmentSchema = z.object({
+  type: TicketTypeSchema,
   impact: ImpactSchema,
   severity: SeveritySchema,
   commitmentToday: z.boolean(),
@@ -31,12 +32,14 @@ export interface PriorityDecision {
   reason: PriorityReason
 }
 
-/** Applies the Annex A matrix: impact (who is affected) × urgency (what is at stake). */
+/** Applies the Annex A matrix: impact (who is affected) × urgency (what is at stake); an incident is never "low". */
 export function classifyPriority({
+  type,
   impact,
-  severity,
+  severity: reported,
   commitmentToday,
 }: PriorityAssessment): PriorityDecision {
+  const severity = type === 'INC' && reported === 'sem_urgencia' ? 'atrapalha' : reported
   if (severity === 'parado' && impact !== 'individual') {
     return { priority: 'critica', reason: 'parado_coletivo' }
   }

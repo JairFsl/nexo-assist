@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { formatDaysAgo, formatTime } from './format'
+import {
+  formatDate,
+  formatDateTime,
+  formatDaysAgo,
+  formatTime,
+  formatWeekdayDateTime,
+} from './format'
 
 const desk = (localTime: string) => new Date(`${localTime}:00-03:00`)
 
@@ -23,5 +29,14 @@ describe('formatDaysAgo', () => {
 describe('formatTime', () => {
   it('shows the desk wall clock regardless of the server time zone', () => {
     expect(formatTime(new Date('2026-10-21T16:43:00Z'))).toBe('13:43')
+  })
+})
+
+describe('formatDateTime', () => {
+  it('shows day, month and desk time', () => {
+    const date = desk('2026-10-16T14:20')
+    expect(formatDate(date)).toBe('16 out')
+    expect(formatDateTime(date)).toBe('16 out, 14:20')
+    expect(formatWeekdayDateTime(date)).toBe('sex 16 out, 14:20')
   })
 })

@@ -50,7 +50,7 @@ export const ARTICLES: readonly Article[] = [
     id: 'solicitar-software',
     title: 'Solicitar um software',
     category: 'software',
-    body: 'Softwares gratuitos e homologados estão no portal de softwares e instalam sozinhos. Softwares pagos ou fora do portal precisam de uma requisição (REQ) com a aprovação do seu gestor.',
+    body: 'Softwares gratuitos e homologados estão no portal de softwares e instalam sozinhos, sem chamado: 7-Zip, Google Chrome, Zoom, VLC, Notepad++ e Power BI Desktop, entre outros. Softwares pagos ou fora do portal precisam de uma requisição (REQ) com a aprovação do seu gestor.',
     keywords: ['instalar', 'programa', 'licença', 'portal de softwares', 'aplicativo'],
   },
   {

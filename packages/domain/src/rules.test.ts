@@ -9,39 +9,44 @@ import { TicketIdSchema, type Category } from './ticket'
 describe('classifyPriority', () => {
   it.each([
     [
-      { impact: 'equipe', severity: 'parado', commitmentToday: false },
+      { type: 'INC', impact: 'equipe', severity: 'parado', commitmentToday: false },
       'critica',
       'parado_coletivo',
     ],
     [
-      { impact: 'empresa', severity: 'parado', commitmentToday: true },
+      { type: 'INC', impact: 'empresa', severity: 'parado', commitmentToday: true },
       'critica',
       'parado_coletivo',
     ],
     [
-      { impact: 'individual', severity: 'parado', commitmentToday: true },
+      { type: 'INC', impact: 'individual', severity: 'parado', commitmentToday: true },
       'alta',
       'compromisso_mesmo_dia',
     ],
     [
-      { impact: 'individual', severity: 'parado', commitmentToday: false },
+      { type: 'INC', impact: 'individual', severity: 'parado', commitmentToday: false },
       'alta',
       'impede_trabalho',
     ],
     [
-      { impact: 'individual', severity: 'sem_urgencia', commitmentToday: true },
+      { type: 'REQ', impact: 'individual', severity: 'sem_urgencia', commitmentToday: true },
       'alta',
       'compromisso_mesmo_dia',
     ],
     [
-      { impact: 'equipe', severity: 'atrapalha', commitmentToday: false },
+      { type: 'INC', impact: 'equipe', severity: 'atrapalha', commitmentToday: false },
       'media',
       'com_alternativa',
     ],
     [
-      { impact: 'individual', severity: 'sem_urgencia', commitmentToday: false },
+      { type: 'REQ', impact: 'individual', severity: 'sem_urgencia', commitmentToday: false },
       'baixa',
       'sem_urgencia',
+    ],
+    [
+      { type: 'INC', impact: 'individual', severity: 'sem_urgencia', commitmentToday: false },
+      'media',
+      'com_alternativa',
     ],
   ] as const)('%o → %s', (assessment, priority, reason) => {
     expect(classifyPriority(assessment)).toEqual({ priority, reason })

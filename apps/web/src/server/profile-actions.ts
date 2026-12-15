@@ -1,6 +1,6 @@
 'use server'
 
-import { formatTime } from '@/lib/format'
+import { formatTime } from '@nexo/domain'
 import { requireEmployee } from './auth'
 
 /** Simulates sending the network password reset link; returns the desk time it was sent. */

@@ -28,3 +28,6 @@ test-results/
 .vercel
 
 apps/web/AGENTS.md
+
+docs/
+layouts/

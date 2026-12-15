@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { addBusinessMinutes } from './business-time'
-import { slaDeadline, ticketSla } from './sla'
+import { addBusinessMinutes, isDeskOpen } from './business-time'
+import { isOverdue, slaDeadline, ticketSla } from './sla'
 
 const desk = (localTime: string) => new Date(`${localTime}:00-03:00`)
 
@@ -79,5 +79,28 @@ describe('ticketSla', () => {
 
   it('does not apply to resolved tickets', () => {
     expect(ticketSla({ ...ticket, status: 'resolvido' }, desk('2026-11-30T10:00'))).toBeNull()
+  })
+})
+
+describe('isDeskOpen and isOverdue', () => {
+  it.each([
+    ['2026-10-21T07:59', false],
+    ['2026-10-21T08:00', true],
+    ['2026-10-21T17:59', true],
+    ['2026-10-21T18:00', false],
+    ['2026-10-24T10:00', false],
+  ])('%s → aberto %s', (time, open) => {
+    expect(isDeskOpen(desk(time))).toBe(open)
+  })
+
+  it('flags open tickets past the SLA only', () => {
+    const ticket = {
+      priority: 'alta',
+      status: 'em_andamento',
+      slaStartedAt: desk('2026-10-21T09:00'),
+    } as const
+    expect(isOverdue(ticket, desk('2026-10-21T12:59'))).toBe(false)
+    expect(isOverdue(ticket, desk('2026-10-21T13:01'))).toBe(true)
+    expect(isOverdue({ ...ticket, status: 'resolvido' }, desk('2026-10-22T13:01'))).toBe(false)
   })
 })

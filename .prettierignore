@@ -3,3 +3,4 @@ docs/nexo.pen
 docs/design-specs/
 apps/web/src/styles/tokens.css
 apps/tickets-service/drizzle/
+packages/agent/drizzle/

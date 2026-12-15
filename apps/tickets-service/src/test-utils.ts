@@ -7,7 +7,7 @@ import { openDatabase } from './db/client'
 import { seedDatabase } from './seed'
 import { createTicketStore } from './store'
 
-export { NO_CHAOS } from './chaos'
+export { NO_CHAOS, type ChaosOptions } from './chaos'
 
 export const TEST_TOKEN = 'test-token-0123456789'
 export const NOW = new Date('2026-10-21T12:43:00Z')

@@ -3,7 +3,7 @@ import type { Metadata } from 'next'
 import { PasswordCard } from '@/components/profile/password-card'
 import { TopBar } from '@/components/shell/top-bar'
 import { Card } from '@/components/ui/card'
-import { formatDaysAgo } from '@/lib/format'
+import { formatDaysAgo } from '@nexo/domain'
 import { requireEmployee } from '@/server/auth'
 
 export const metadata: Metadata = { title: 'Meu perfil · Nexo Assist' }

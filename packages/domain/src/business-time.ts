@@ -34,6 +34,12 @@ function deskDayAt(wallClockMs: number, dayOffset: number, hour: number): number
   return Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + dayOffset, hour)
 }
 
+/** Whether the service desk is open at the instant (Mon–Fri, 8h–18h desk time). */
+export function isDeskOpen(instant: Date): boolean {
+  const hour = toDeskClock(instant).getUTCHours()
+  return !isDeskWeekend(instant) && hour >= OPENING_HOUR && hour < CLOSING_HOUR
+}
+
 /** Adds working minutes (Mon–Fri, 8h–18h desk time), skipping nights and weekends. */
 export function addBusinessMinutes(start: Date, minutes: number): Date {
   let cursor = toDeskClock(start).getTime()

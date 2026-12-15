@@ -1,2 +1,8 @@
-export { createTicketsClient, type TicketsClient, type TicketsClientOptions } from './client'
+export {
+  createTicketsClient,
+  type RequestOptions,
+  type TicketsClient,
+  type TicketsClientOptions,
+  type WriteOptions,
+} from './client'
 export * from './errors'

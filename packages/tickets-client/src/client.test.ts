@@ -86,11 +86,15 @@ describe('createTicketsClient', () => {
     expect(waits).toEqual([187.5, 375])
   })
 
-  it('retries after a timeout', async () => {
+  it('retries after a timeout and reports each retry', async () => {
     const timeout = new DOMException('The operation timed out.', 'TimeoutError')
     const { client, calls } = stubClient([timeout, json({ tickets: [] })])
-    await expect(client.listTickets('ana.souza')).resolves.toEqual([])
+    const retries: number[] = []
+    await expect(
+      client.listTickets('ana.souza', { onRetry: (attempt) => retries.push(attempt) }),
+    ).resolves.toEqual([])
     expect(calls).toHaveLength(2)
+    expect(retries).toEqual([1])
   })
 
   it('waits at least the Retry-After of an outage, capped by the maximum delay', async () => {

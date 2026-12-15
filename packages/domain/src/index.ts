@@ -1,4 +1,5 @@
 export * from './business-time'
+export * from './format'
 export * from './people'
 export * from './priority'
 export * from './reopen'

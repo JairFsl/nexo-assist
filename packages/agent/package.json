@@ -1,0 +1,36 @@
+{
+  "name": "@nexo/agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "eval": "node --env-file-if-exists=../../.env --import tsx src/evals/run.ts",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@libsql/client": "0.18.0",
+    "@mastra/core": "1.89.0",
+    "@nexo/domain": "workspace:*",
+    "@nexo/help-center": "workspace:*",
+    "@nexo/tickets-client": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@nexo/config": "workspace:*",
+    "@nexo/tickets-service": "workspace:*",
+    "@types/node": "24.19.4",
+    "drizzle-kit": "0.31.11",
+    "eslint": "9.39.5",
+    "prettier": "3.10.2",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

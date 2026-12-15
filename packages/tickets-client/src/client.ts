@@ -30,7 +30,11 @@ export interface TicketsClientOptions {
   random?: () => number
 }
 
-export interface WriteOptions {
+export interface RequestOptions {
+  onRetry?: (attempt: number, error: unknown) => void
+}
+
+export interface WriteOptions extends RequestOptions {
   idempotencyKey: string
 }
 
@@ -40,7 +44,7 @@ interface TicketActionInputs {
   transfer: TransferInput
 }
 
-interface SendOptions {
+interface SendOptions extends RequestOptions {
   ticketId?: string
   body?: unknown
   idempotencyKey?: string
@@ -97,7 +101,7 @@ export function createTicketsClient({
   async function send<T>(
     schema: z.ZodType<T>,
     path: string,
-    { ticketId, body, idempotencyKey }: SendOptions = {},
+    { ticketId, body, idempotencyKey, onRetry }: SendOptions = {},
   ): Promise<T> {
     const url = new URL(path, serviceRoot)
     const payload = body === undefined ? null : JSON.stringify(body)
@@ -119,6 +123,7 @@ export function createTicketsClient({
         lastError = error
       }
       if (attempt < maxAttempts) {
+        onRetry?.(attempt, lastError)
         const retryAfterMs = lastError instanceof RetryableResponse ? lastError.retryAfterMs : 0
         await sleep(backoff(attempt, retryAfterMs))
       }
@@ -132,27 +137,22 @@ export function createTicketsClient({
 
   const ticketAction =
     <A extends keyof TicketActionInputs>(action: A) =>
-    (
-      employeeId: string,
-      ticketId: string,
-      input: TicketActionInputs[A],
-      { idempotencyKey }: WriteOptions,
-    ) =>
+    (employeeId: string, ticketId: string, input: TicketActionInputs[A], options: WriteOptions) =>
       send(TicketDetailSchema, `${ticket(employeeId, ticketId)}/${action}`, {
+        ...options,
         ticketId,
         body: input,
-        idempotencyKey,
       })
 
   return {
-    async listTickets(employeeId: string) {
-      return (await send(TicketListSchema, tickets(employeeId))).tickets
+    async listTickets(employeeId: string, options?: RequestOptions) {
+      return (await send(TicketListSchema, tickets(employeeId), options)).tickets
     },
-    getTicket(employeeId: string, ticketId: string) {
-      return send(TicketDetailSchema, ticket(employeeId, ticketId), { ticketId })
+    getTicket(employeeId: string, ticketId: string, options?: RequestOptions) {
+      return send(TicketDetailSchema, ticket(employeeId, ticketId), { ...options, ticketId })
     },
-    createTicket(employeeId: string, input: CreateTicketInput, { idempotencyKey }: WriteOptions) {
-      return send(TicketSchema, tickets(employeeId), { body: input, idempotencyKey })
+    createTicket(employeeId: string, input: CreateTicketInput, options: WriteOptions) {
+      return send(TicketSchema, tickets(employeeId), { ...options, body: input })
     },
     addUpdate: ticketAction('updates'),
     reopenTicket: ticketAction('reopen'),
