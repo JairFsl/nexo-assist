@@ -3,14 +3,16 @@ import Link from 'next/link'
 import { NexoMark } from '@/components/brand/nexo-mark'
 import { Avatar } from '@/components/ui/avatar'
 import { SignOutButton, UserIdentity } from './account'
+import { PendingBadge } from './pending-badge'
 
 interface AnalystRailProps {
   name: string
   email: string
+  pending: number
 }
 
 /** Analyst console rail: logo, conversations shortcut and the analyst avatar with a sign-out menu. */
-export function AnalystRail({ name, email }: AnalystRailProps) {
+export function AnalystRail({ name, email, pending }: AnalystRailProps) {
   return (
     <nav
       aria-label="Console"
@@ -24,9 +26,10 @@ export function AnalystRail({ name, email }: AnalystRailProps) {
         aria-current="page"
         aria-label="Conversas"
         title="Conversas"
-        className="flex size-10 items-center justify-center rounded-xl bg-paper text-ink shadow-raised focus-visible:outline-2 focus-visible:outline-cta"
+        className="relative flex size-10 items-center justify-center rounded-xl bg-paper text-ink shadow-raised focus-visible:outline-2 focus-visible:outline-cta"
       >
         <MessageCircle size={19} aria-hidden="true" />
+        <PendingBadge initial={pending} />
       </Link>
 
       <button
