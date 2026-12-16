@@ -48,3 +48,11 @@ export function formatDateTime(date: Date): string {
 export function formatWeekdayDateTime(date: Date): string {
   return `${WEEKDAYS[toDeskClock(date).getUTCDay()] ?? ''} ${formatDateTime(date)}`
 }
+
+/** Deadline label: the clock time on the same desk day as `now`, otherwise "seg 14 dez, 08:25". */
+export function formatDeadline(date: Date, now: Date): string {
+  return deskDay(date) === deskDay(now) ? formatTime(date) : formatWeekdayDateTime(date)
+}
+
+/** First name of a person, as used in greetings and labels ("Ana" for "Ana Souza"). */
+export const firstName = (name: string) => name.split(' ')[0] ?? name

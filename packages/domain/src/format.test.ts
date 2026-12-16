@@ -3,6 +3,7 @@ import {
   formatDate,
   formatDateTime,
   formatDaysAgo,
+  formatDeadline,
   formatTime,
   formatWeekdayDateTime,
 } from './format'
@@ -38,5 +39,14 @@ describe('formatDateTime', () => {
     expect(formatDate(date)).toBe('16 out')
     expect(formatDateTime(date)).toBe('16 out, 14:20')
     expect(formatWeekdayDateTime(date)).toBe('sex 16 out, 14:20')
+  })
+})
+
+describe('formatDeadline', () => {
+  const friday = new Date('2026-12-11T20:55:00Z')
+
+  it('shows only the time on the same day and the weekday otherwise', () => {
+    expect(formatDeadline(new Date('2026-12-11T21:10:00Z'), friday)).toBe('18:10')
+    expect(formatDeadline(new Date('2026-12-14T11:25:00Z'), friday)).toBe('seg 14 dez, 08:25')
   })
 })
