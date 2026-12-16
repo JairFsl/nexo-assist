@@ -14,7 +14,11 @@ export async function proxy(request: NextRequest) {
   const session = await decodeSession(token)
 
   if (!session) {
-    const response = PUBLIC_PATHS.has(pathname) ? NextResponse.next() : goTo('/entrar')
+    const response = PUBLIC_PATHS.has(pathname)
+      ? NextResponse.next()
+      : pathname.startsWith('/api/')
+        ? NextResponse.json({ error: 'sessao_invalida' }, { status: 401 })
+        : goTo('/entrar')
     if (token) response.cookies.delete(SESSION_COOKIE)
     return response
   }
