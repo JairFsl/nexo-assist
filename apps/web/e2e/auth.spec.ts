@@ -192,3 +192,29 @@ test.describe('Meu perfil', () => {
     expect(errors).toEqual([])
   })
 })
+
+test.describe('errors and missing pages', () => {
+  test('API calls without a session get 401 JSON instead of the login page', async ({
+    request,
+  }) => {
+    const chat = await request.get('/api/chat', { maxRedirects: 0 })
+    expect(chat.status()).toBe(401)
+    expect(await chat.json()).toEqual({ error: 'sessao_invalida' })
+    const desk = await request.post('/api/console', { data: {}, maxRedirects: 0 })
+    expect(desk.status()).toBe(401)
+  })
+
+  test('an unknown address shows the not-found page', async ({ page }) => {
+    await signIn(page, 'ana.souza@nexo.com.br')
+    await page.waitForURL('**/atendimento')
+    await page.goto('/endereco-que-nao-existe')
+    await expect(page.getByRole('heading', { name: 'Página não encontrada' })).toBeVisible()
+  })
+})
+
+test('pages are sent with security headers', async ({ request }) => {
+  const response = await request.get('/entrar')
+  expect(response.headers()['content-security-policy']).toContain("frame-ancestors 'none'")
+  expect(response.headers()['x-content-type-options']).toBe('nosniff')
+  expect(response.headers()['referrer-policy']).toBe('strict-origin-when-cross-origin')
+})
