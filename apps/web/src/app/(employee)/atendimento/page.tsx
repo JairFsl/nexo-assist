@@ -1,21 +1,28 @@
+import { firstName } from '@nexo/domain/format'
 import type { Metadata } from 'next'
-import { TopBar } from '@/components/shell/top-bar'
-import { Pill } from '@/components/ui/pill'
+import { seedAnalysts } from '@nexo/domain/seed'
+import { ChatScreen } from '@/components/chat/chat-screen'
+import { toWire } from '@/lib/chat'
+import { getAssistant } from '@/server/services'
 import { requireEmployee } from '@/server/auth'
+
+const ANALYSTS = Object.fromEntries(
+  seedAnalysts().map(({ id, name, team }) => [id, { name, team }]),
+)
 
 export const metadata: Metadata = { title: 'Atendimento · Nexo Assist' }
 
 export default async function AttendancePage() {
-  await requireEmployee()
+  const employee = await requireEmployee()
+  const view = await (await getAssistant()).view(employee)
 
   return (
-    <>
-      <TopBar page="Atendimento">
-        <Pill tone="success">Assistente online</Pill>
-      </TopBar>
-      <main className="flex-1">
-        <h1 className="sr-only">Atendimento</h1>
-      </main>
-    </>
+    <ChatScreen
+      key={view.id}
+      initial={toWire(view)}
+      firstName={firstName(employee.name)}
+      analysts={ANALYSTS}
+      serverNow={new Date().toISOString()}
+    />
   )
 }

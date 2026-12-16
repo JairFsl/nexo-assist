@@ -13,7 +13,10 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@mastra/core": "1.89.0",
+    "@nexo/agent": "workspace:*",
     "@nexo/domain": "workspace:*",
+    "@nexo/tickets-client": "workspace:*",
     "@next/env": "16.5.1",
     "clsx": "2.1.1",
     "jose": "6.3.1",
