@@ -20,6 +20,7 @@ export interface Handoff {
   ticketIds: string[]
   confidence: number | null
   requestedAt: string
+  respondBy: string
 }
 
 export const conversations = sqliteTable(
@@ -33,6 +34,8 @@ export const conversations = sqliteTable(
     analystId: text('analyst_id'),
     busyUntil: timestamp('busy_until'),
     turnLock: text('turn_lock'),
+    employeeSeenAt: timestamp('employee_seen_at'),
+    employeeTypingAt: timestamp('employee_typing_at'),
     createdAt: timestamp('created_at').notNull(),
     updatedAt: timestamp('updated_at').notNull(),
     closedAt: timestamp('closed_at'),
@@ -79,6 +82,7 @@ export const agentTurns = sqliteTable(
     steps: text('steps', { mode: 'json' }).$type<Step[]>().notNull(),
     model: text('model'),
     inputTokens: integer('input_tokens').notNull(),
+    cachedInputTokens: integer('cached_input_tokens').notNull().default(0),
     outputTokens: integer('output_tokens').notNull(),
     costUsd: real('cost_usd'),
     latencyMs: integer('latency_ms').notNull(),
@@ -117,4 +121,14 @@ export const drafts = sqliteTable(
     decidedAt: timestamp('decided_at'),
   },
   (table) => [index('drafts_conversation_idx').on(table.conversationId, table.status)],
+)
+
+export const clientHits = sqliteTable(
+  'client_hits',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    client: text('client').notNull(),
+    createdAt: timestamp('created_at').notNull(),
+  },
+  (table) => [index('client_hits_client_idx').on(table.client, table.createdAt)],
 )

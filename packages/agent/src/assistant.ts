@@ -1,8 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { RequestContext } from '@mastra/core/request-context'
 import {
+  DAY_MS,
   formatDateTime,
+  formatDeadline,
+  HOUR_MS,
+  MINUTE_MS,
   PRIORITY_LABELS,
+  STATUS_LABELS,
   ticketSla,
   type Employee,
   type Ticket,
@@ -16,23 +21,34 @@ import {
 import type { NexoAgent } from './agent'
 import {
   agentCanAnswer,
-  HANDOFF_REASON_LABELS,
   MESSAGE_LIMIT,
   type ConversationState,
   type HandoffReason,
 } from './conversation'
 import type { Handoff, MessageSource } from './db/schema'
 import { handOff, type HandoffContext, type HandoffRequest } from './handoff'
-import { contextBlock, stripAnnotations, toModelMessages } from './history'
+import { HANDOFF_REASON_LABELS } from './labels'
 import {
+  contextBlock,
+  createNoteFilter,
+  stripAnnotations,
+  toModelMessages,
+  withContext,
+} from './history'
+import {
+  DraftEditSchema,
+  editDraftPayload,
   overdueOffer,
   partsOfType,
   toTicketCard,
   type Draft,
+  type DraftEdit,
   type DraftKind,
   type MessagePart,
+  type PartOf,
 } from './parts'
 import { estimateCostUsd } from './pricing'
+import { loadDrafts, toViewMessages, type ViewMessage } from './view'
 import type { Action, AgentTurn, Intent, TurnTrigger } from './protocol'
 import type { Conversation, ConversationStore, StoredMessage, TurnLock } from './store'
 import { CONFIDENCE_THRESHOLD } from './tools'
@@ -58,6 +74,10 @@ export const ASSISTANT_ERROR_CODES = [
   'ocupado',
   'acao_invalida',
   'nova_conversa_indisponivel',
+  'devagar',
+  'limite_diario',
+  'rascunho_invalido',
+  'modelo_nao_configurado',
 ] as const
 export type AssistantErrorCode = (typeof ASSISTANT_ERROR_CODES)[number]
 
@@ -69,35 +89,45 @@ export class AssistantError extends Error {
   }
 }
 
+export interface UsageLimits {
+  modelTurnsPerDay: number
+  messagesPerMinute: number
+  clientTurnsPerHour: number
+}
+
+export const DEFAULT_LIMITS: UsageLimits = {
+  modelTurnsPerDay: 150,
+  messagesPerMinute: 8,
+  clientTurnsPerHour: 40,
+}
+
 export interface AssistantOptions {
   store: ConversationStore
   tickets: TicketsClient
   agent: NexoAgent
   now?: () => Date
+  limits?: UsageLimits
+  /** True when the model's API key is not configured: turns that need the model are refused with a clear code. */
+  modelKeyMissing?: boolean
 }
 
 export interface TurnOptions {
   onEvent?: (event: TurnEvent) => void
+  /** Opaque key of the caller (a hash of the IP), so shared demo accounts are limited per visitor. */
+  client?: string
 }
 
-export type ViewPart = Exclude<MessagePart, { type: 'draft' }> | { type: 'draft'; draft: Draft }
-
-export interface ViewMessage {
-  id: number
-  role: StoredMessage['role']
-  source: MessageSource | null
-  parts: ViewPart[]
-  turnId: string | null
-  createdAt: Date
-}
-
-export interface ConversationView {
+export interface ConversationSummary {
   id: string
   state: ConversationState
+  busy: boolean
   messageCount: number
   messageLimit: number
   limitReached: boolean
-  handoff: Handoff | null
+  handoff: Pick<Handoff, 'team' | 'respondBy'> | null
+}
+
+export interface ConversationView extends ConversationSummary {
   messages: ViewMessage[]
   turns: AgentTurn[]
 }
@@ -117,7 +147,7 @@ interface Decision {
 }
 
 interface Finished {
-  message: StoredMessage
+  messages: StoredMessage[]
   turn: AgentTurn
 }
 
@@ -139,16 +169,41 @@ const DRAFT_KINDS: Readonly<
 
 const LOW_CONFIDENCE_TEXT =
   'Não tenho segurança para resolver isso sozinho, então chamei um analista. Ele já recebe o resumo da nossa conversa; pode continuar escrevendo aqui que as mensagens vão direto para ele.'
-const LEGACY_FAILURE_TEXT =
-  'O sistema de chamados está instável agora e não respondeu. Tente de novo em instantes.'
+const LEGACY_FAILURE_TEXT = 'O sistema de chamados não respondeu agora.'
 const MODEL_FAILURE_TEXT =
   'Estou com instabilidade para responder agora. Pode mandar a mensagem de novo em instantes? Ela não conta para o seu limite.'
 
+const UNCHANGED_DRAFT_TEXT =
+  'O rascunho acima ainda não inclui essa informação. Use "Editar" no rascunho ou peça para eu montá-lo de novo.'
+
+const DRAFT_CHANGE_CLAIM =
+  /\b(atualizei|ajustei|alterei|corrigi|inclu[ií]|acrescentei|adicionei)\b[^.]{0,80}\brascunho\b|\brascunho\b[^.]{0,40}\b(atualizado|ajustado|alterado|corrigido)\b/i
+
+/** Whether the reply claims a draft change that no tool made (the safety net for the model's wording). */
+export const claimsDraftChange = (text: string) => DRAFT_CHANGE_CLAIM.test(text)
+
+const lastSaidIn = (messages: readonly StoredMessage[]) => {
+  const last = messages.findLast((message) => message.role === 'funcionario')
+  return last
+    ? partsOfType(last.parts, 'text')
+        .map((part) => part.text)
+        .join('\n') || null
+    : null
+}
+
+const withoutInputs = (turn: AgentTurn): AgentTurn => ({
+  ...turn,
+  steps: turn.steps.map((step) => ({ ...step, input: null })),
+})
+
+const ANALYST_OFFER: MessagePart = {
+  type: 'options',
+  question: null,
+  options: [{ id: 'analista', label: 'Falar com um analista', action: 'transfer' }],
+}
+
 const handoffNotice = (team: string) =>
   `Chamei um analista do ${team}. Ele já recebe o resumo do caso; pode continuar escrevendo aqui que as mensagens vão direto para ele.`
-
-const draftIdsOf = (messages: readonly StoredMessage[]) =>
-  messages.flatMap((message) => partsOfType(message.parts, 'draft').map((part) => part.draftId))
 
 const isUnsure = (confidence: number | null | undefined) =>
   confidence !== null && confidence !== undefined && confidence < CONFIDENCE_THRESHOLD
@@ -164,7 +219,36 @@ function deriveAction(recorder: TurnRecorder, intent: Intent, text: string): Act
   return text.includes('?') ? 'perguntar' : 'responder'
 }
 
-function composeParts(recorder: TurnRecorder, text: string): MessagePart[] {
+const legacyRetry = (lastSaid: string | null): MessagePart => ({
+  type: 'options',
+  question: null,
+  options: [
+    ...(lastSaid
+      ? [{ id: 'tentar', label: 'Tentar de novo', action: 'reply' as const, message: lastSaid }]
+      : []),
+    { id: 'analista', label: 'Falar com um analista', action: 'transfer' },
+  ],
+})
+
+const comparable = (text: string) =>
+  text
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .toLowerCase()
+
+/** Drops the options' question when the reply text already asks it, so it is not shown twice. */
+function withoutRepeatedQuestion(options: PartOf<'options'>, text: string): PartOf<'options'> {
+  const question = options.question ? comparable(options.question) : ''
+  return question && comparable(text).includes(question) ? { ...options, question: null } : options
+}
+
+function composeParts(
+  recorder: TurnRecorder,
+  text: string,
+  lastSaid: string | null,
+): MessagePart[] {
   const parts: MessagePart[] = recorder.tickets.map((ticket) => ({ type: 'ticket', ticket }))
   if (text) parts.push({ type: 'text', text })
   const overdue = recorder.tickets.find((ticket) => ticket.overdue)
@@ -172,12 +256,13 @@ function composeParts(recorder: TurnRecorder, text: string): MessagePart[] {
     parts.push(overdueOffer(overdue.id))
     recorder.rule('transferencia')
   } else if (recorder.options) {
-    parts.push(recorder.options)
+    parts.push(withoutRepeatedQuestion(recorder.options, text))
   }
   if (recorder.choice) parts.push(recorder.choice)
   if (recorder.draft) parts.push({ type: 'draft', draftId: recorder.draft.id })
   if (recorder.legacyFailed) {
     parts.push({ type: 'notice', tone: 'error', text: LEGACY_FAILURE_TEXT })
+    if (!overdue) parts.push(legacyRetry(lastSaid))
   }
   return parts
 }
@@ -243,32 +328,38 @@ export function createAssistant({
   tickets,
   agent,
   now = () => new Date(),
+  limits = DEFAULT_LIMITS,
+  modelKeyMissing = false,
 }: AssistantOptions) {
-  async function draftsById(messages: readonly StoredMessage[]) {
-    const drafts = await store.drafts(draftIdsOf(messages))
-    return new Map(drafts.map((draft) => [draft.id, draft]))
+  async function assertWithinUsage(employee: Employee, client: string | undefined) {
+    if (modelKeyMissing) throw new AssistantError('modelo_nao_configurado')
+    const at = now().getTime()
+    const [recent, today, fromClient] = await Promise.all([
+      store.modelTurnsSince(new Date(at - MINUTE_MS), employee.id),
+      store.modelTurnsSince(new Date(at - DAY_MS)),
+      client ? store.clientHitsSince(client, new Date(at - HOUR_MS)) : 0,
+    ])
+    if (recent >= limits.messagesPerMinute) throw new AssistantError('devagar')
+    if (today >= limits.modelTurnsPerDay) throw new AssistantError('limite_diario')
+    if (fromClient >= limits.clientTurnsPerHour) throw new AssistantError('devagar')
+    if (client) await store.recordClientHit(client)
   }
 
+  async function assertAnalystPace(employee: Employee) {
+    const typed = await store.typedMessagesSince(employee.id, new Date(now().getTime() - MINUTE_MS))
+    if (typed >= limits.messagesPerMinute * 2) throw new AssistantError('devagar')
+  }
+
+  const draftsById = (messages: readonly StoredMessage[]) => loadDrafts(store, messages)
+
   async function respond(messages: readonly StoredMessage[], turn: AgentTurn | null) {
-    const drafts = await draftsById(messages)
-    const hydrated = messages.map(({ id, role, source, parts, turnId, createdAt }) => ({
-      id,
-      role,
-      source,
-      turnId,
-      createdAt,
-      parts: parts.flatMap((part): ViewPart[] => {
-        if (part.type !== 'draft') return [part]
-        const draft = drafts.get(part.draftId)
-        return draft ? [{ type: 'draft', draft }] : []
-      }),
-    }))
-    return { messages: hydrated, turn }
+    return { messages: await toViewMessages(store, messages), turn: turn && withoutInputs(turn) }
   }
 
   const instantUsage = (startedAt: number): AgentTurn['usage'] => ({
     model: null,
     inputTokens: 0,
+    cachedInputTokens: 0,
     outputTokens: 0,
     costUsd: 0,
     latencyMs: Math.round(performance.now() - startedAt),
@@ -298,19 +389,55 @@ export function createAssistant({
       store.appendMessage(conversation.id, { role: 'agent', parts, turnId: turn.id }),
       store.saveTurn(turn),
     ])
-    return { message, turn }
+    if (!recorder.handoff) return { messages: [message], turn }
+    const { team, respondBy } = recorder.handoff
+    const notice = await store.appendMessage(conversation.id, {
+      role: 'sistema',
+      parts: [
+        {
+          type: 'notice',
+          tone: 'info',
+          text: `Transferida para o ${team} · um analista entra em contato até ${formatDeadline(new Date(respondBy), now())}`,
+        },
+      ],
+    })
+    return { messages: [message, notice], turn }
   }
 
   async function caseSummary(
     conversation: Conversation,
     employee: Employee,
     reason: HandoffReason,
+    ticketIds: readonly string[] = [],
   ) {
-    const understood = await store.recentUnderstandings(conversation.id, 3)
+    const [understood, recent] = await Promise.all([
+      store.recentUnderstandings(conversation.id, 1),
+      store.recentMessages(conversation.id, 12),
+    ])
+    const said = recent
+      .filter((message) => message.role === 'funcionario' && message.source === 'texto')
+      .slice(-2)
+      .flatMap((message) => partsOfType(message.parts, 'text').map((part) => `"${part.text}"`))
+    const cards = new Map(
+      recent.flatMap((message) =>
+        partsOfType(message.parts, 'ticket').map(({ ticket }) => [ticket.id, ticket] as const),
+      ),
+    )
+    const involved = ticketIds.map((id) => {
+      const card = cards.get(id)
+      if (!card) return id
+      const sla =
+        card.overdue && card.dueAt
+          ? `, prazo vencido desde ${formatDateTime(new Date(card.dueAt))}`
+          : ''
+      return `${id} — ${card.title} (${STATUS_LABELS[card.status].toLowerCase()}${sla})`
+    })
     return [
       `Motivo: ${HANDOFF_REASON_LABELS[reason]}.`,
       `${employee.name} (${employee.department}), ${employee.device.model} com ${employee.device.os}.`,
-      understood.length ? `O que o agent entendeu: ${understood.join(' · ')}` : null,
+      involved.length ? `Chamados envolvidos: ${involved.join('; ')}.` : null,
+      understood[0] ? `Pedido atual: ${understood[0]}` : null,
+      said.length ? `Últimas mensagens do funcionário: ${said.join(' · ')}` : null,
     ]
       .filter(Boolean)
       .join('\n')
@@ -347,21 +474,30 @@ export function createAssistant({
     if (conversation.messageCount >= MESSAGE_LIMIT) throw new AssistantError('limite_atingido')
   }
 
+  const summarize = (conversation: Conversation): ConversationSummary => ({
+    id: conversation.id,
+    state: conversation.state,
+    busy: conversation.busyUntil !== null && conversation.busyUntil.getTime() > now().getTime(),
+    messageCount: conversation.messageCount,
+    messageLimit: MESSAGE_LIMIT,
+    limitReached: conversation.messageCount >= MESSAGE_LIMIT,
+    handoff: conversation.handoff && {
+      team: conversation.handoff.team,
+      respondBy: conversation.handoff.respondBy,
+    },
+  })
+
   async function view(employee: Employee): Promise<ConversationView> {
     const conversation = await store.current(employee.id)
+    await store.touchEmployee(conversation.id)
     const [messages, turns] = await Promise.all([
       store.allMessages(conversation.id),
       store.turns(conversation.id),
     ])
     return {
-      id: conversation.id,
-      state: conversation.state,
-      messageCount: conversation.messageCount,
-      messageLimit: MESSAGE_LIMIT,
-      limitReached: conversation.messageCount >= MESSAGE_LIMIT,
-      handoff: conversation.handoff,
+      ...summarize(conversation),
       messages: (await respond(messages, null)).messages,
-      turns,
+      turns: turns.map(withoutInputs),
     }
   }
 
@@ -398,17 +534,22 @@ export function createAssistant({
     let usage = instantUsage(startedAt)
     let failed = false
     try {
-      const stream = await agent.stream(toModelMessages(recent, drafts, turns), {
+      const history = toModelMessages(recent, drafts, turns)
+      const context = contextBlock(employee, conversation, pendingDraft, at)
+      const stream = await agent.stream(withContext(history, context), {
         requestContext,
-        system: contextBlock(employee, conversation, pendingDraft, at),
         maxSteps: MAX_STEPS,
         toolCallConcurrency: 1,
         modelSettings: { timeout: { stepMs: STEP_TIMEOUT_MS, totalMs: TURN_TIMEOUT_MS } },
       })
+      const notes = createNoteFilter()
       for await (const delta of stream.textStream) {
         text += delta
-        recorder.emit({ type: 'text', delta })
+        const visible = notes.push(delta)
+        if (visible) recorder.emit({ type: 'text', delta: visible })
       }
+      const rest = notes.flush()
+      if (rest) recorder.emit({ type: 'text', delta: rest })
       const output = await stream.getFullOutput()
       if (output.error) throw output.error
       const model = output.response.modelId ?? null
@@ -417,6 +558,7 @@ export function createAssistant({
       usage = {
         model,
         inputTokens,
+        cachedInputTokens: output.totalUsage.cachedInputTokens ?? 0,
         outputTokens,
         costUsd: estimateCostUsd(model, inputTokens, outputTokens),
         latencyMs: Math.round(performance.now() - startedAt),
@@ -439,7 +581,7 @@ export function createAssistant({
           confidence: understanding?.confidence ?? null,
           rationale: 'Falha ao chamar o modelo de linguagem; a mensagem não conta para o limite.',
         },
-        [{ type: 'notice', tone: 'error', text: MODEL_FAILURE_TEXT }],
+        [{ type: 'notice', tone: 'error', text: MODEL_FAILURE_TEXT }, ANALYST_OFFER],
         { recorder, usage: instantUsage(startedAt), status: 'erro' },
       )
       return { ...finished, answered: false }
@@ -479,7 +621,10 @@ export function createAssistant({
           ...recorder.tickets.map((ticket) => ({ type: 'ticket' as const, ticket })),
           { type: 'text', text: finalText },
         ]
-      : composeParts(recorder, finalText)
+      : composeParts(recorder, finalText, lastSaidIn(recent))
+    if (pendingDraft && !recorder.draft && claimsDraftChange(finalText)) {
+      parts.push({ type: 'notice', tone: 'info', text: UNCHANGED_DRAFT_TEXT })
+    }
     const finished = await finish(
       conversation,
       {
@@ -519,7 +664,7 @@ export function createAssistant({
     recorder: TurnRecorder,
     request: Omit<HandoffRequest, 'summary'> & { extra?: string },
   ) {
-    const summary = await caseSummary(conversation, employee, request.reason)
+    const summary = await caseSummary(conversation, employee, request.reason, request.ticketIds)
     return handOff(
       { store, tickets, recorder, conversation, now: now() },
       { ...request, summary: request.extra ? `${summary}\n${request.extra}` : summary },
@@ -529,11 +674,11 @@ export function createAssistant({
   async function transferOnRequest(
     employee: Employee,
     conversation: Conversation,
-    optionMessage: StoredMessage,
+    optionMessage: StoredMessage | null,
     startedAt: number,
   ): Promise<Finished> {
     const recorder = new TurnRecorder()
-    const overdue = partsOfType(optionMessage.parts, 'ticket')
+    const overdue = partsOfType(optionMessage?.parts ?? [], 'ticket')
       .filter((part) => part.ticket.overdue)
       .map((part) => part.ticket.id)
     const reason: HandoffReason = overdue.length ? 'chamado_vencido' : 'pedido_do_funcionario'
@@ -577,31 +722,43 @@ export function createAssistant({
   return {
     view,
 
+    async typing(employee: Employee) {
+      const conversation = await store.current(employee.id)
+      await store.touchEmployee(conversation.id, { typing: true })
+    },
+
+    async summary(employee: Employee): Promise<ConversationSummary & { drafts: Draft[] }> {
+      const conversation = await store.current(employee.id)
+      return { ...summarize(conversation), drafts: await store.conversationDrafts(conversation.id) }
+    },
+
     async sendMessage(
       employee: Employee,
       rawText: string,
-      { onEvent }: TurnOptions = {},
+      { onEvent, client }: TurnOptions = {},
     ): Promise<TurnResult> {
       const text = rawText.trim()
       if (!text || text.length > MAX_MESSAGE_LENGTH) throw new AssistantError('mensagem_invalida')
       const lock = await lockTurn(employee)
       if (!('token' in lock)) {
         if (lock.state === 'encerrada') throw new AssistantError('conversa_encerrada')
+        await assertAnalystPace(employee)
         return respond([await employeeSays(lock, text, 'texto')], null)
       }
       try {
         const { conversation } = lock
         assertBelowLimit(conversation)
+        await assertWithinUsage(employee, client)
         const said = await employeeSays(conversation, text, 'texto')
         const counted = { ...conversation, messageCount: conversation.messageCount + 1 }
-        const { message, turn, answered } = await runAgentTurn(
+        const { messages, turn, answered } = await runAgentTurn(
           employee,
           counted,
           'mensagem',
           onEvent,
         )
         if (answered) await store.countMessage(conversation.id)
-        return await respond([said, message], turn)
+        return await respond([said, ...messages], turn)
       } finally {
         await store.releaseTurn(lock)
       }
@@ -611,7 +768,7 @@ export function createAssistant({
       employee: Employee,
       messageId: number,
       optionId: string,
-      { onEvent }: TurnOptions = {},
+      { onEvent, client }: TurnOptions = {},
     ): Promise<TurnResult> {
       const startedAt = performance.now()
       return withAgentTurn(employee, async (conversation) => {
@@ -620,15 +777,27 @@ export function createAssistant({
           .flatMap((part) => part.options)
           .find((candidate) => candidate.id === optionId)
         if (!option) throw new AssistantError('acao_invalida')
-        if (option.action === 'reply') assertBelowLimit(conversation)
+        if (option.action === 'reply') {
+          assertBelowLimit(conversation)
+          await assertWithinUsage(employee, client)
+        }
         const said = await employeeSays(conversation, option.message ?? option.label, 'opcao')
-        const { message, turn } =
+        const { messages, turn } =
           option.action === 'transfer'
             ? await transferOnRequest(employee, conversation, source, startedAt)
             : option.action === 'dismiss'
               ? await dismiss(conversation, startedAt)
               : await runAgentTurn(employee, conversation, 'opcao', onEvent)
-        return respond([said, message], turn)
+        return respond([said, ...messages], turn)
+      })
+    },
+
+    async requestAnalyst(employee: Employee): Promise<TurnResult> {
+      const startedAt = performance.now()
+      return withAgentTurn(employee, async (conversation) => {
+        const said = await employeeSays(conversation, 'Quero falar com um analista', 'opcao')
+        const { messages, turn } = await transferOnRequest(employee, conversation, null, startedAt)
+        return respond([said, ...messages], turn)
       })
     },
 
@@ -636,18 +805,19 @@ export function createAssistant({
       employee: Employee,
       messageId: number,
       ticketId: string,
-      { onEvent }: TurnOptions = {},
+      { onEvent, client }: TurnOptions = {},
     ): Promise<TurnResult> {
       return withAgentTurn(employee, async (conversation) => {
         assertBelowLimit(conversation)
+        await assertWithinUsage(employee, client)
         const source = await latestAgentMessage(conversation, messageId)
         const chosen = partsOfType(source.parts, 'ticket_choice')
           .flatMap((part) => part.tickets)
           .find((ticket) => ticket.id === ticketId)
         if (!chosen) throw new AssistantError('acao_invalida')
         const said = await employeeSays(conversation, `${chosen.id} · ${chosen.title}`, 'selecao')
-        const { message, turn } = await runAgentTurn(employee, conversation, 'selecao', onEvent)
-        return respond([said, message], turn)
+        const { messages, turn } = await runAgentTurn(employee, conversation, 'selecao', onEvent)
+        return respond([said, ...messages], turn)
       })
     },
 
@@ -672,7 +842,7 @@ export function createAssistant({
         if (ticket === LEGACY_UNAVAILABLE || ticket === null) {
           const retry = ticket === LEGACY_UNAVAILABLE
           if (!retry) await store.setDraftStatus(draftId, ['pendente'], 'expirado')
-          const { message, turn } = await finish(
+          const { messages, turn } = await finish(
             conversation,
             decision,
             [
@@ -686,7 +856,7 @@ export function createAssistant({
             ],
             { recorder, usage: instantUsage(startedAt), status: 'erro' },
           )
-          return respond([message], turn)
+          return respond(messages, turn)
         }
 
         await Promise.all([
@@ -706,7 +876,7 @@ export function createAssistant({
           })
           if (handoff) text += ` Como é crítico, já chamei um analista do ${handoff.team}.`
         }
-        const { message, turn } = await finish(
+        const { messages, turn } = await finish(
           conversation,
           { ...decision, action: recorder.handoff ? 'transferir' : confirmed },
           [
@@ -715,7 +885,23 @@ export function createAssistant({
           ],
           { recorder, usage: instantUsage(startedAt) },
         )
-        return respond([message], turn)
+        return respond(messages, turn)
+      })
+    },
+
+    async editDraft(employee: Employee, draftId: number, edit: DraftEdit): Promise<Draft> {
+      const parsed = DraftEditSchema.safeParse(edit)
+      if (!parsed.success) throw new AssistantError('rascunho_invalido')
+      return withAgentTurn(employee, async (conversation) => {
+        const draft = await store.draft(conversation.id, draftId)
+        if (draft?.status !== 'pendente') throw new AssistantError('acao_invalida')
+        const updated = await store.updatePendingDraft(
+          draftId,
+          editDraftPayload(draft.payload, parsed.data),
+        )
+        if (!updated) throw new AssistantError('acao_invalida')
+        await store.event(conversation.id, 'rascunho_editado', 'funcionario', { draftId })
+        return updated
       })
     },
 
@@ -726,7 +912,7 @@ export function createAssistant({
         if (!draft || !(await store.setDraftStatus(draftId, ['pendente'], 'cancelado'))) {
           throw new AssistantError('acao_invalida')
         }
-        const { message, turn } = await finish(
+        const { messages, turn } = await finish(
           conversation,
           {
             trigger: 'cancelamento',
@@ -744,7 +930,7 @@ export function createAssistant({
           ],
           { recorder: new TurnRecorder(), usage: instantUsage(startedAt) },
         )
-        return respond([message], turn)
+        return respond(messages, turn)
       })
     },
 

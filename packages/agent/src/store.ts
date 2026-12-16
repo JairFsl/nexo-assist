@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm'
+import { DAY_MS } from '@nexo/domain'
+import { and, count, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 import {
   MESSAGE_LIMIT,
   nextState,
@@ -9,6 +10,7 @@ import {
 import type { Database } from './db/client'
 import {
   agentTurns,
+  clientHits,
   conversationEvents,
   conversations,
   drafts,
@@ -60,13 +62,14 @@ const toDraft = (row: typeof drafts.$inferSelect): Draft => ({
 const toTurn = ({
   model,
   inputTokens,
+  cachedInputTokens,
   outputTokens,
   costUsd,
   latencyMs,
   ...turn
 }: typeof agentTurns.$inferSelect): AgentTurn => ({
   ...turn,
-  usage: { model, inputTokens, outputTokens, costUsd, latencyMs },
+  usage: { model, inputTokens, cachedInputTokens, outputTokens, costUsd, latencyMs },
 })
 
 /** Persistence of conversations, messages, decision records, events and drafts. */
@@ -119,6 +122,171 @@ export function createConversationStore(db: Database, now: () => Date = () => ne
       return (await latest(employeeId)) ?? create(employeeId)
     },
 
+    async inbox(
+      closedSince: Date,
+    ): Promise<{ conversation: Conversation; last: StoredMessage | null }[]> {
+      const [rows, lastMessages] = await Promise.all([
+        db
+          .select()
+          .from(conversations)
+          .where(
+            or(
+              sql`${conversations.state} <> 'encerrada'`,
+              gte(conversations.closedAt, closedSince),
+            ),
+          )
+          .orderBy(desc(conversations.updatedAt)),
+        db
+          .select()
+          .from(messages)
+          .where(
+            inArray(
+              messages.id,
+              db
+                .select({ id: sql<number>`max(${messages.id})` })
+                .from(messages)
+                .groupBy(messages.conversationId),
+            ),
+          ),
+      ])
+      const lastByConversation = new Map(lastMessages.map((row) => [row.conversationId, row]))
+      const latestPerEmployee = new Map<string, Conversation>()
+      const ordered = rows.toSorted(
+        (a, b) => Number(a.state === 'encerrada') - Number(b.state === 'encerrada'),
+      )
+      for (const row of ordered) {
+        if (!latestPerEmployee.has(row.employeeId)) latestPerEmployee.set(row.employeeId, row)
+      }
+      return [...latestPerEmployee.values()].map((conversation) => ({
+        conversation,
+        last: lastByConversation.get(conversation.id) ?? null,
+      }))
+    },
+
+    async modelTurnsSince(since: Date, employeeId?: string): Promise<number> {
+      const filters = [
+        inArray(agentTurns.trigger, ['mensagem', 'opcao', 'selecao']),
+        gte(agentTurns.createdAt, since),
+        ...(employeeId ? [eq(conversations.employeeId, employeeId)] : []),
+      ]
+      const [row] = await db
+        .select({ total: count() })
+        .from(agentTurns)
+        .innerJoin(conversations, eq(agentTurns.conversationId, conversations.id))
+        .where(and(...filters))
+      return row?.total ?? 0
+    },
+
+    async typedMessagesSince(employeeId: string, since: Date): Promise<number> {
+      const [row] = await db
+        .select({ total: count() })
+        .from(messages)
+        .innerJoin(conversations, eq(messages.conversationId, conversations.id))
+        .where(
+          and(
+            eq(conversations.employeeId, employeeId),
+            eq(messages.role, 'funcionario'),
+            eq(messages.source, 'texto'),
+            gte(messages.createdAt, since),
+          ),
+        )
+      return row?.total ?? 0
+    },
+
+    async claimForAnalyst(conversationId: string, analystId: string): Promise<boolean> {
+      const rows = await db
+        .update(conversations)
+        .set({ updatedAt: now() })
+        .where(
+          and(
+            eq(conversations.id, conversationId),
+            eq(conversations.state, 'com_analista'),
+            eq(conversations.analystId, analystId),
+          ),
+        )
+        .returning({ id: conversations.id })
+      return rows.length > 0
+    },
+
+    async clientHitsSince(client: string, since: Date): Promise<number> {
+      const [row] = await db
+        .select({ total: count() })
+        .from(clientHits)
+        .where(and(eq(clientHits.client, client), gte(clientHits.createdAt, since)))
+      return row?.total ?? 0
+    },
+
+    async recordClientHit(client: string) {
+      const at = now()
+      await db.insert(clientHits).values({ client, createdAt: at })
+      await db
+        .delete(clientHits)
+        .where(
+          and(
+            eq(clientHits.client, client),
+            lt(clientHits.createdAt, new Date(at.getTime() - DAY_MS)),
+          ),
+        )
+    },
+
+    async touchEmployee(conversationId: string, { typing = false } = {}) {
+      const at = now()
+      await db
+        .update(conversations)
+        .set({ employeeSeenAt: at, ...(typing && { employeeTypingAt: at }) })
+        .where(eq(conversations.id, conversationId))
+    },
+
+    async ticketsTouched(conversationIds: readonly string[]): Promise<Map<string, string[]>> {
+      if (conversationIds.length === 0) return new Map()
+      const rows = await db
+        .select({ conversationId: drafts.conversationId, ticketId: drafts.resultTicketId })
+        .from(drafts)
+        .where(
+          and(
+            inArray(drafts.conversationId, [...conversationIds]),
+            isNotNull(drafts.resultTicketId),
+          ),
+        )
+      const touched = new Map<string, string[]>()
+      for (const { conversationId, ticketId } of rows) {
+        if (ticketId)
+          touched.set(conversationId, [...(touched.get(conversationId) ?? []), ticketId])
+      }
+      return touched
+    },
+
+    async unansweredCounts(conversationIds: readonly string[]): Promise<Map<string, number>> {
+      if (conversationIds.length === 0) return new Map()
+      const answered = db
+        .select({
+          conversationId: messages.conversationId,
+          lastId: sql<number>`max(${messages.id})`.as('last_id'),
+        })
+        .from(messages)
+        .where(
+          and(
+            inArray(messages.conversationId, [...conversationIds]),
+            sql`${messages.role} <> 'funcionario'`,
+          ),
+        )
+        .groupBy(messages.conversationId)
+        .as('answered')
+      const rows = await db
+        .select({ conversationId: messages.conversationId, total: count() })
+        .from(messages)
+        .leftJoin(answered, eq(answered.conversationId, messages.conversationId))
+        .where(
+          and(
+            inArray(messages.conversationId, [...conversationIds]),
+            eq(messages.role, 'funcionario'),
+            sql`${messages.id} > coalesce(${answered.lastId}, 0)`,
+          ),
+        )
+        .groupBy(messages.conversationId)
+      return new Map(rows.map((row) => [row.conversationId, row.total]))
+    },
+
     async countMessage(conversationId: string): Promise<boolean> {
       const updated = await db
         .update(conversations)
@@ -164,6 +332,7 @@ export function createConversationStore(db: Database, now: () => Date = () => ne
       eventName: ConversationEvent,
       actor: Actor,
       patch: TransitionPatch = {},
+      owner?: string,
     ): Promise<Conversation | null> {
       const to = nextState(from, eventName)
       if (!to) return null
@@ -171,7 +340,13 @@ export function createConversationStore(db: Database, now: () => Date = () => ne
       const [row] = await db
         .update(conversations)
         .set({ ...patch, state: to, updatedAt: at, ...(to === 'encerrada' && { closedAt: at }) })
-        .where(and(eq(conversations.id, conversationId), eq(conversations.state, from)))
+        .where(
+          and(
+            eq(conversations.id, conversationId),
+            eq(conversations.state, from),
+            ...(owner ? [eq(conversations.analystId, owner)] : []),
+          ),
+        )
         .returning()
       if (!row) return null
       await event(conversationId, eventName, actor, { from, to })
@@ -267,6 +442,11 @@ export function createConversationStore(db: Database, now: () => Date = () => ne
       return rows.map(toDraft)
     },
 
+    async conversationDrafts(conversationId: string): Promise<Draft[]> {
+      const rows = await db.select().from(drafts).where(eq(drafts.conversationId, conversationId))
+      return rows.map(toDraft)
+    },
+
     async draft(conversationId: string, draftId: number): Promise<Draft | null> {
       const [row] = await db
         .select()
@@ -282,6 +462,15 @@ export function createConversationStore(db: Database, now: () => Date = () => ne
         .where(and(eq(drafts.conversationId, conversationId), eq(drafts.status, 'pendente')))
         .orderBy(desc(drafts.id))
         .limit(1)
+      return row ? toDraft(row) : null
+    },
+
+    async updatePendingDraft(draftId: number, payload: DraftPayload): Promise<Draft | null> {
+      const [row] = await db
+        .update(drafts)
+        .set({ payload })
+        .where(and(eq(drafts.id, draftId), eq(drafts.status, 'pendente')))
+        .returning()
       return row ? toDraft(row) : null
     },
 

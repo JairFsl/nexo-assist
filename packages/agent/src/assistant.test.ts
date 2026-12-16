@@ -1,5 +1,6 @@
+import type { Employee } from '@nexo/domain'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AssistantError } from './assistant'
+import { AssistantError, claimsDraftChange, createAssistant } from './assistant'
 import { MESSAGE_LIMIT } from './conversation'
 import { createHarness, type Harness } from './evals/harness'
 import { scriptedModel, understood, type ScriptedStep, type ToolCall } from './test/scripted-model'
@@ -10,6 +11,11 @@ afterEach(() => {
   harness?.close()
   harness = undefined
 })
+
+async function handoffOf(employee: Employee) {
+  if (!harness) throw new Error('no harness')
+  return (await harness.store.current(employee.id)).handoff
+}
 
 async function setup(script: Parameters<typeof scriptedModel>[0], chaos = {}) {
   const scripted = scriptedModel(script)
@@ -125,7 +131,8 @@ describe('agent turn', () => {
 
     const view = await assistant.view(ana)
     expect(view.state).toBe('aguardando_atendente')
-    expect(view.handoff).toMatchObject({ reason: 'pedido_do_funcionario', team: 'Suporte N1' })
+    expect(view.handoff).toEqual({ team: 'Suporte N1', respondBy: expect.any(String) as string })
+    expect(await handoffOf(ana)).toMatchObject({ reason: 'pedido_do_funcionario' })
 
     const later = await assistant.sendMessage(ana, 'Alguém aí?')
     expect(later.turn).toBeNull()
@@ -156,7 +163,7 @@ describe('agent turn', () => {
 
     const transfer = await assistant.chooseOption(ana, reply.id, 'analista')
     expect(transfer.turn).toMatchObject({ action: 'transferir', usage: { model: null } })
-    expect((await assistant.view(ana)).handoff).toMatchObject({
+    expect(await handoffOf(ana)).toMatchObject({
       reason: 'chamado_vencido',
       team: 'Suporte N2',
       ticketIds: ['INC-20311'],
@@ -167,9 +174,9 @@ describe('agent turn', () => {
 
   it('asks first when unsure and calls an analyst if still unsure', async () => {
     const { assistant, ana } = await setup([
-      [understood('conversa', 0.3)],
+      [understood('conversa', 'baixa')],
       'O que exatamente não está funcionando?',
-      [understood('conversa', 0.2)],
+      [understood('conversa', 'baixa')],
       'Não entendi.',
     ])
     const first = await assistant.sendMessage(ana, 'Não está funcionando')
@@ -179,7 +186,7 @@ describe('agent turn', () => {
     const second = await assistant.sendMessage(ana, 'aquilo lá')
     expect(second.turn?.action).toBe('transferir')
     expect(second.turn?.rules).toContain('confianca')
-    expect((await assistant.view(ana)).handoff?.reason).toBe('baixa_confianca')
+    expect((await handoffOf(ana))?.reason).toBe('baixa_confianca')
   })
 
   it('refunds the message when the model fails', async () => {
@@ -358,7 +365,7 @@ describe('concurrency and guardrail regressions', () => {
       'Chamei um analista.',
     ])
     await assistant.sendMessage(ana, 'Quero falar com alguém')
-    expect((await assistant.view(ana)).handoff?.ticketIds).toEqual(['INC-20311'])
+    expect((await handoffOf(ana))?.ticketIds).toEqual(['INC-20311'])
   })
 
   it('adds a clear notice when the ticket system fails during a turn', async () => {
@@ -373,7 +380,32 @@ describe('concurrency and guardrail regressions', () => {
       { failureRate: 1 },
     )
     const result = await assistant.sendMessage(ana, 'Meus chamados?')
-    expect(result.messages.at(-1)?.parts.at(-1)).toMatchObject({ type: 'notice', tone: 'error' })
+    const parts = result.messages.at(-1)?.parts ?? []
+    expect(parts.at(-2)).toMatchObject({ type: 'notice', tone: 'error' })
+    expect(parts.at(-1)).toMatchObject({
+      type: 'options',
+      options: [
+        { label: 'Tentar de novo', action: 'reply', message: 'Meus chamados?' },
+        { label: 'Falar com um analista', action: 'transfer' },
+      ],
+    })
+  })
+
+  it('does not repeat a question already asked in the reply text', async () => {
+    const { assistant, ana } = await setup([
+      [
+        understood('abrir_chamado'),
+        [
+          'perguntar_com_opcoes',
+          { pergunta: 'Quem está sendo afetado?', opcoes: ['Só eu', 'Minha equipe'] },
+        ],
+      ],
+      'Entendido. Quem está sendo afetado?',
+    ])
+    const reply = (await assistant.sendMessage(ana, 'Meu notebook não liga')).messages.at(-1)
+    expect(reply?.parts).toContainEqual(
+      expect.objectContaining({ type: 'options', question: null }),
+    )
   })
 
   it('labels a question as asking even after consulting tickets', async () => {
@@ -386,5 +418,167 @@ describe('concurrency and guardrail regressions', () => {
     ])
     const result = await assistant.sendMessage(ana, 'VPN com erro 809')
     expect(result.turn?.action).toBe('perguntar')
+  })
+})
+
+describe('draft editing', () => {
+  it('lets the employee edit a pending draft before confirming', async () => {
+    const { assistant, ana, tickets } = await setup([
+      [understood('abrir_chamado'), VPN_DRAFT],
+      'Confira:',
+    ])
+    const draft = draftOf(await assistant.sendMessage(ana, 'VPN com erro 809'))
+    const edited = await assistant.editDraft(ana, draft.id, {
+      title: 'VPN cai com erro 809 no notebook',
+      text: 'Desde ontem o notebook não conecta na VPN; o erro 809 aparece ao conectar.',
+    })
+    expect(edited.payload).toMatchObject({
+      kind: 'create',
+      ticket: { title: 'VPN cai com erro 809 no notebook', priority: 'alta' },
+    })
+
+    await assistant.confirmDraft(ana, draft.id)
+    const created = await tickets.listTickets('ana.souza')
+    expect(created.some((ticket) => ticket.title === 'VPN cai com erro 809 no notebook')).toBe(true)
+    await expect(
+      assistant.editDraft(ana, draft.id, { title: 'Outro título' }),
+    ).rejects.toMatchObject({
+      code: 'acao_invalida',
+    })
+  })
+})
+
+describe('analyst on request', () => {
+  it('transfers without the model and without counting, even at the limit', async () => {
+    const { assistant, ana, scripted } = await setup([])
+    const result = await assistant.requestAnalyst(ana)
+    expect(result.turn).toMatchObject({ action: 'transferir', usage: { model: null } })
+    expect(await assistant.summary(ana)).toMatchObject({
+      state: 'aguardando_atendente',
+      messageCount: 0,
+      handoff: { team: 'Suporte N1' },
+    })
+    expect(await handoffOf(ana)).toMatchObject({ reason: 'pedido_do_funcionario' })
+    expect(scripted.calls()).toBe(0)
+  })
+})
+
+describe('usage limits', () => {
+  it('slows down an employee who types too fast and caps model turns per day', async () => {
+    const script = Array.from({ length: 4 }, (): ScriptedStep[] => [
+      [understood('conversa')],
+      'Ok.',
+    ]).flat()
+    const scripted = scriptedModel(script)
+    harness = await createHarness(scripted.model, {}, { modelTurnsPerDay: 3, messagesPerMinute: 2 })
+    const ana = harness.employee('ana.souza')
+    const carla = harness.employee('carla.mendes')
+
+    await harness.assistant.sendMessage(ana, 'um')
+    await harness.assistant.sendMessage(ana, 'dois')
+    await expect(harness.assistant.sendMessage(ana, 'três')).rejects.toMatchObject({
+      code: 'devagar',
+    })
+
+    await harness.assistant.sendMessage(carla, 'oi')
+    await expect(harness.assistant.sendMessage(carla, 'de novo')).rejects.toMatchObject({
+      code: 'limite_diario',
+    })
+    expect(scripted.calls()).toBe(6)
+  })
+
+  it('refuses model turns with a clear code when the model key is missing', async () => {
+    const scripted = scriptedModel([])
+    harness = await createHarness(scripted.model)
+    const assistant = createAssistant({
+      store: harness.store,
+      tickets: harness.tickets,
+      agent: harness.agent,
+      modelKeyMissing: true,
+    })
+    const ana = harness.employee('ana.souza')
+    await expect(assistant.sendMessage(ana, 'oi')).rejects.toMatchObject({
+      code: 'modelo_nao_configurado',
+    })
+    await assistant.requestAnalyst(ana)
+    expect(scripted.calls()).toBe(0)
+  })
+
+  it('limits a visitor across shared accounts by client key', async () => {
+    const scripted = scriptedModel(
+      Array.from({ length: 3 }, (): ScriptedStep[] => [[understood('conversa')], 'Ok.']).flat(),
+    )
+    harness = await createHarness(scripted.model, {}, { clientTurnsPerHour: 2 })
+    const ana = harness.employee('ana.souza')
+    const carla = harness.employee('carla.mendes')
+    await harness.assistant.sendMessage(ana, 'um', { client: 'visitante' })
+    await harness.assistant.sendMessage(carla, 'dois', { client: 'visitante' })
+    await expect(
+      harness.assistant.sendMessage(carla, 'três', { client: 'visitante' }),
+    ).rejects.toMatchObject({ code: 'devagar' })
+    await harness.assistant.sendMessage(carla, 'quatro', { client: 'outro' })
+  })
+
+  it('counts failed turns, offers an analyst on failure and paces messages to the analyst', async () => {
+    harness = await createHarness(
+      scriptedModel([new Error('quota')]).model,
+      {},
+      { modelTurnsPerDay: 1, messagesPerMinute: 1 },
+    )
+    const ana = harness.employee('ana.souza')
+    const failed = await harness.assistant.sendMessage(ana, 'oi')
+    const reply = failed.messages.at(-1)
+    expect(reply?.parts.map((part) => part.type)).toEqual(['notice', 'options'])
+    await expect(harness.assistant.sendMessage(ana, 'de novo')).rejects.toMatchObject({
+      code: 'devagar',
+    })
+
+    if (!reply) throw new Error('no reply')
+    await harness.assistant.chooseOption(ana, reply.id, 'analista')
+    await harness.assistant.sendMessage(ana, 'um')
+    await expect(harness.assistant.sendMessage(ana, 'dois')).rejects.toMatchObject({
+      code: 'devagar',
+    })
+  })
+})
+
+describe('claims about drafts', () => {
+  it('flags a reply that says the draft changed when no tool changed it', async () => {
+    const { assistant, ana } = await setup([
+      [understood('abrir_chamado'), VPN_DRAFT],
+      'Confira:',
+      [understood('abrir_chamado')],
+      'Pronto, atualizei o rascunho com essa informação.',
+    ])
+    await assistant.sendMessage(ana, 'VPN com erro 809')
+    const result = await assistant.sendMessage(ana, 'Começou depois da atualização do Windows')
+    expect(result.messages.at(-1)?.parts.at(-1)).toMatchObject({ type: 'notice', tone: 'info' })
+  })
+
+  it.each([
+    ['Atualizei o rascunho com a reunião das 14h.', true],
+    ['O rascunho foi atualizado.', true],
+    ['Preparei o rascunho para você conferir.', false],
+    ['Confira o rascunho abaixo.', false],
+  ])('%s → %s', (text, claims) => {
+    expect(claimsDraftChange(text)).toBe(claims)
+  })
+})
+
+describe('case summary', () => {
+  it('leads with the overdue ticket and the current request', async () => {
+    const { assistant, ana } = await setup([
+      [understood('consultar_chamado'), ['consultar_chamado', { numero: 'INC-20311' }]],
+      'Está vencido. Quer que eu chame um analista?',
+    ])
+    const reply = (await assistant.sendMessage(ana, 'Como está o INC-20311?')).messages.at(-1)
+    if (!reply) throw new Error('no reply')
+    await assistant.chooseOption(ana, reply.id, 'analista')
+    const handoff = await handoffOf(ana)
+    expect(handoff?.summary).toMatch(
+      /Chamados envolvidos: INC-20311 — Notebook lento.*prazo vencido/,
+    )
+    expect(handoff?.summary).toContain('Pedido atual: entendeu consultar_chamado')
+    expect(handoff?.summary).toContain('"Como está o INC-20311?"')
   })
 })

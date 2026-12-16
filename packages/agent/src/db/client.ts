@@ -1,21 +1,41 @@
 import { mkdir } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@libsql/client'
 import { drizzle } from 'drizzle-orm/libsql'
 import { migrate } from 'drizzle-orm/libsql/migrator'
 import * as schema from './schema'
 
-const MIGRATIONS_FOLDER = fileURLToPath(new URL('../../drizzle', import.meta.url))
+export const MIGRATIONS_FOLDER = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '..',
+  '..',
+  'drizzle',
+)
 
-/** Opens the conversations database (local SQLite file or Turso) and applies pending migrations. */
-export async function openDatabase(url: string, authToken?: string) {
-  if (url.startsWith('file:')) {
+export interface DatabaseOptions {
+  authToken?: string | undefined
+  migrationsFolder?: string
+  migrateNow?: boolean
+}
+
+const isLocal = (url: string) => url.startsWith('file:')
+
+/** Opens the conversations database; a local file is created and migrated, a remote one is migrated by the deploy (`db:migrate`). */
+export async function openDatabase(
+  url: string,
+  {
+    authToken,
+    migrationsFolder = MIGRATIONS_FOLDER,
+    migrateNow = isLocal(url),
+  }: DatabaseOptions = {},
+) {
+  if (isLocal(url)) {
     await mkdir(dirname(url.slice('file:'.length)), { recursive: true })
   }
   const client = createClient(authToken ? { url, authToken } : { url })
   const db = drizzle(client, { schema })
-  await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER })
+  if (migrateNow) await migrate(db, { migrationsFolder })
   return db
 }
 

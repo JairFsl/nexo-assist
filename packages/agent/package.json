@@ -4,14 +4,16 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./labels": "./src/labels.ts"
   },
   "scripts": {
     "typecheck": "tsc",
     "lint": "eslint .",
     "test": "vitest run",
     "eval": "node --env-file-if-exists=../../.env --import tsx src/evals/run.ts",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node --env-file-if-exists=../../.env --import tsx src/cli/migrate.ts"
   },
   "dependencies": {
     "@libsql/client": "0.18.0",
