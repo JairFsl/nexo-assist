@@ -30,4 +30,14 @@ describe('loadEnv', () => {
       /\.env\.example[\s\S]*TICKETS_SERVICE_TOKEN[\s\S]*TICKETS_FAILURE_RATE/,
     )
   })
+
+  it('requires a remote database on Vercel, where the disk is read-only', () => {
+    const token = { TICKETS_SERVICE_TOKEN: 'a'.repeat(16) }
+    expect(() => loadEnv({ ...token, VERCEL: '1' })).toThrow(/TICKETS_DB_URL/)
+    expect(
+      loadEnv({ ...token, VERCEL: '1', TICKETS_DB_URL: 'libsql://nexo.turso.io' }),
+    ).toMatchObject({
+      TICKETS_DB_URL: 'libsql://nexo.turso.io',
+    })
+  })
 })

@@ -14,6 +14,7 @@ const EnvSchema = z
     TICKETS_LATENCY_MS: nonNegative,
     TICKETS_OUTAGE_EVERY_S: nonNegative,
     TICKETS_OUTAGE_DURATION_S: nonNegative,
+    VERCEL: z.string().optional(),
   })
   .refine(
     (env) =>
@@ -24,6 +25,10 @@ const EnvSchema = z
       path: ['TICKETS_OUTAGE_DURATION_S'],
     },
   )
+  .refine((env) => !(env.VERCEL === '1' && env.TICKETS_DB_URL.startsWith('file:')), {
+    error: 'na Vercel o disco é só leitura: use um banco Turso (libsql://…)',
+    path: ['TICKETS_DB_URL'],
+  })
 export type Env = z.infer<typeof EnvSchema>
 
 /** Validates the service environment and fails fast with a readable message. */
