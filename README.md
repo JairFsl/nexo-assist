@@ -41,21 +41,6 @@ A página de componentes de interface fica em http://localhost:3000/dev/ui (só 
 
 O `.env.example` já vem com valores que funcionam localmente, inclusive a simulação do sistema de chamados instável (erros e indisponibilidades de alguns segundos). Para desligar a simulação, zere as variáveis `TICKETS_FAILURE_RATE`, `TICKETS_LOST_RESPONSE_RATE`, `TICKETS_LATENCY_MS` e `TICKETS_OUTAGE_EVERY_S`.
 
-### Roteiro para testar as histórias
-
-| História                                         | Como testar                                                                                                                                                                       |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tirar uma dúvida sem abrir chamado               | Elisa: "Minha VPN está dando erro 809" (artigo vale para o Windows 10 dela). Ana, com Windows 11, recebe a explicação de que o artigo não vale e segue para chamado.              |
-| Saber como está um chamado, sem lembrar o número | Ana: "Como está meu chamado?" → lista para escolher → INC-20311 aparece com prazo vencido e a oferta "Falar com um analista".                                                     |
-| Complementar um chamado aberto                   | Ana: "Quero acrescentar no chamado do notebook lento que agora ele desliga sozinho" → rascunho de complemento → Confirmar.                                                        |
-| Abrir um chamado conversando                     | Fábio: "Meu notebook não liga desde hoje de manhã" → perguntas com opções (quem é afetado, urgência) → rascunho com prioridade e prazo → Confirmar, Editar ou Cancelar.           |
-| Falar com um analista / caso grave               | Qualquer funcionário: "Quero falar com um analista". Bruno: "O sistema de pedidos caiu para toda a equipe de Operações" → rascunho crítico → ao confirmar, vai para o N2.         |
-| Voltar outro dia                                 | Saia e entre de novo, ou reinicie o `pnpm dev`: a conversa, o estado e o contador continuam.                                                                                      |
-| Reabrir um chamado resolvido                     | Carla: "O SAP bloqueou meu usuário de novo" → reabertura do INC-20150 (resolvido há 4 dias). Bruno, com chamado resolvido há 10 dias, recebe um chamado novo.                     |
-| Console do analista                              | Rafael (N2) ou Juliana (N1): fila "Para você", resumo da transferência, Assumir (o agent pausa), responder, Devolver ao agent ou Encerrar, painel com os chamados do funcionário. |
-
-Em cada resposta do agent, "detalhes" mostra o que ele entendeu, o que fez, com que segurança e por quê.
-
 ## Scripts
 
 | Comando              | O que faz                                                                                   |
@@ -173,37 +158,6 @@ O console do analista mostra o mesmo registro, com os nomes técnicos das ferram
 
 **Console do analista.** Filas (Todas, Para você, Com o agent, Minhas), com "Para você" filtrado pela equipe do analista e os prazos mais próximos no topo; status por conversa ("Caso crítico · contato em 12 min", "Agent pediu ajuda", "Resolvida pelo agent"); presença, "digitando…" e mensagens sem resposta; resumo da transferência (motivo, funcionário e computador, pedido atual, últimas mensagens, chamados envolvidos); e o painel "Chamados de {nome}" com os chamados da conversa e os demais.
 
-## Como a qualidade foi garantida
-
-- **Regras como código testado.**
-  - Prioridade, prazos úteis (virada de dia, sexta → segunda, fora do horário), vencimento, janela de reabertura, duplicidade e máquina de estados ficam em funções puras, com testes unitários.
-  - O serviço de chamados tem testes de contrato, privacidade (o chamado de outro funcionário dá 404) e idempotência sob falhas.
-  - O cliente tem testes de retry com backoff.
-- **Agent com modelo roteirizado (`pnpm test`).** Cobre:
-  - o protocolo de decisão;
-  - a confirmação, que cria uma vez só e sem chamar o modelo;
-  - o legado fora do ar, com o rascunho preservado;
-  - a transferência, que silencia o agent;
-  - a privacidade;
-  - a oferta para chamado vencido;
-  - a confiança baixa;
-  - o limite de 30 mensagens, sem contar cliques;
-  - a concorrência (uma conversa aberta por funcionário, a trava do turno);
-  - o console do analista.
-- **Avaliação com o modelo real (`pnpm eval`).** São 36 conversas sobre os dados de exemplo, com relógio fixo. Cada uma confere:
-  - intenção, ação, ferramentas e regras;
-  - o rascunho (tipo, categoria, prioridade);
-  - o estado da conversa e o motivo da transferência;
-  - o que a resposta pode ou não pode citar.
-
-  Em todos os passos, o runner compara os chamados antes e depois: qualquer criação ou alteração sem confirmação reprova o cenário. O relatório completo está em [`packages/agent/EVALS.md`](packages/agent/EVALS.md). Última execução completa: **32 de 36 cenários (89%)**, **nenhuma alteração sem confirmação**, latência média de 8 s por turno e cerca de 7,7 mil tokens de entrada e 240 de saída por turno. As falhas eram de condução (o agent perguntava de novo o que a mensagem já dizia, ou sugeria um artigo antes de olhar os chamados quando o problema "voltou"); o prompt foi ajustado depois dessa execução.
-
-- **Ponta a ponta (`pnpm test:e2e`).** Cobre:
-  - login, perfil, papéis, sessão inválida, páginas de erro e cabeçalhos de segurança;
-  - a transferência: o analista assume, os dois conversam, o analista devolve ao agent;
-  - o encerramento, seguido de uma nova conversa, e o bloqueio do console para funcionários;
-  - com o modelo real, quando há chave: pergunta à central de ajuda com o painel de detalhes, recarregar a página no meio do turno, ⌘↵ durante a edição de um rascunho e uma resposta perdida na rede recuperada sem reenviar.
-
 ## Modelo e custo
 
 O PRD aceita qualquer provedor. A preferência do projeto foi custo zero:
@@ -252,18 +206,3 @@ Como o custo é contido:
 - **Fila por equipe, com prazo em horário útil.** "Para você" mostra a fila da equipe do analista (o N2 também cobre o N1), com os casos mais próximos do prazo no topo. O prazo para um analista falar com o funcionário conta só o expediente, menos no caso crítico, que corre 24 h como o SLA.
 - **O funcionário vê só o que é dele.** O resumo interno da transferência, o motivo e as entradas técnicas das ferramentas ficam no console do analista.
 - **Sem a memória do Mastra.** As conversas já ficam no banco do app; o histórico enviado ao modelo é montado a partir dele.
-
-## Trade-offs
-
-- **Atualização a cada 3 s, sem WebSocket ou pub/sub.** Funciona em serverless e é simples, ao custo de alguns segundos de atraso e de requisições periódicas. Em escala, um pub/sub dedicado.
-- **O modelo pode variar.** As regras em código e os guardrails garantem o que não pode falhar. A condução da conversa às vezes oscila: perguntar a urgência antes do rascunho, por exemplo. Os evals medem isso, mas não eliminam a variação.
-- **Efeitos das ferramentas acontecem durante o turno.** Um rascunho ou uma transferência é gravado quando a ferramenta roda; se o modelo falhar depois, o que foi feito aparece na resposta, mas não é desfeito.
-- **Diretório de funcionários estático** (dados de exemplo), aceitando qualquer senha, como pede o PRD.
-
-## O que faria com mais tempo
-
-- **Deploy** com o que já está preparado (Vercel e Turso) e um pub/sub para o tempo real entre pessoas, no lugar da consulta a cada 3 s.
-- **Histórico do modelo em mensagens nativas de ferramenta**, em vez das anotações entre colchetes.
-- **Ações do agent preparadas e aplicadas só no fim do turno**, para que uma falha do modelo não deixe efeito parcial.
-- **Interface responsiva**: os protótipos são só desktop, e as telas seguem as larguras deles.
-- **Mais cenários nos evals**, rodando a cada mudança de prompt, com a variação entre execuções medida.
