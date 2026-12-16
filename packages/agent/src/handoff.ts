@@ -1,6 +1,7 @@
-import type { SupportTeam } from '@nexo/domain'
+import { addBusinessMinutes, formatDeadline, MINUTE_MS, type SupportTeam } from '@nexo/domain'
 import { TicketConflictError, TicketNotFoundError } from '@nexo/tickets-client'
-import { HANDOFF_REASON_LABELS, type HandoffReason } from './conversation'
+import type { HandoffReason } from './conversation'
+import { HANDOFF_REASON_LABELS } from './labels'
 import type { Handoff } from './db/schema'
 import type { TurnContext } from './turn'
 
@@ -9,6 +10,13 @@ const TEAM_BY_REASON: Readonly<Record<HandoffReason, SupportTeam>> = {
   baixa_confianca: 'Suporte N1',
   caso_critico: 'Suporte N2',
   chamado_vencido: 'Suporte N2',
+}
+
+const RESPONSE_MINUTES: Readonly<Record<HandoffReason, number>> = {
+  caso_critico: 15,
+  chamado_vencido: 30,
+  pedido_do_funcionario: 30,
+  baixa_confianca: 30,
 }
 
 export type HandoffContext = Pick<
@@ -25,6 +33,14 @@ export interface HandoffRequest {
 }
 
 /** Moves the conversation to the analyst queue and carries the case summary to the tickets involved. */
+/** When an analyst must reach the employee: critical cases run 24h, the rest count desk hours only. */
+export function queueDeadline(reason: HandoffReason, now: Date): Date {
+  const minutes = RESPONSE_MINUTES[reason]
+  return reason === 'caso_critico'
+    ? new Date(now.getTime() + minutes * MINUTE_MS)
+    : addBusinessMinutes(now, minutes)
+}
+
 export async function handOff(
   { store, tickets, recorder, conversation, now }: HandoffContext,
   { reason, summary, ticketIds, confidence = null, actor }: HandoffRequest,
@@ -32,7 +48,16 @@ export async function handOff(
   if (recorder.closed) return null
   const team = TEAM_BY_REASON[reason]
   const requestedAt = now.toISOString()
-  const handoff: Handoff = { reason, team, summary, ticketIds: [], confidence, requestedAt }
+  const respondBy = queueDeadline(reason, now).toISOString()
+  const handoff: Handoff = {
+    reason,
+    team,
+    summary,
+    ticketIds: [],
+    confidence,
+    requestedAt,
+    respondBy,
+  }
   const moved = await store.transition(conversation.id, 'agent', 'transferir', actor, { handoff })
   if (!moved) return null
 
@@ -84,7 +109,7 @@ export async function handOff(
       input: HANDOFF_REASON_LABELS[reason],
     },
     {
-      output: `conversa na fila do ${team}; o agent fica em silêncio até ser liberado`,
+      output: `conversa na fila do ${team}; um analista fala com o funcionário até ${formatDeadline(new Date(respondBy), now)}, e o agent fica em silêncio até ser liberado`,
       rule: reason === 'baixa_confianca' ? 'confianca' : 'transferencia',
     },
   )
