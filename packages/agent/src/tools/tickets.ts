@@ -19,6 +19,21 @@ const NOT_FOUND = {
     'Diga que não encontrou esse número entre os chamados do funcionário, sem confirmar se ele existe, e ofereça listar os chamados dele.',
 } as const
 
+const SITUATION_WORDS = {
+  abertos: ['aberto', 'abertos'],
+  resolvidos: ['resolvido', 'resolvidos'],
+  todos: ['no total', 'no total'],
+} as const
+
+const ticketCount = (total: number, situation: keyof typeof SITUATION_WORDS) => {
+  if (total === 0)
+    return situation === 'todos'
+      ? 'nenhum chamado'
+      : `nenhum chamado ${SITUATION_WORDS[situation][0]}`
+  const [one, many] = SITUATION_WORDS[situation]
+  return `${String(total)} ${total === 1 ? 'chamado' : 'chamados'} ${total === 1 ? one : many}`
+}
+
 export const listarMeusChamados = createTool({
   id: 'listar_meus_chamados',
   description:
@@ -39,7 +54,7 @@ export const listarMeusChamados = createTool({
         const tickets = (await reads.list(onRetry)).filter(SITUATIONS[situacao])
         const overdue = tickets.filter((ticket) => isOverdue(ticket, now)).length
         return {
-          output: `${String(tickets.length)} ${situacao}${overdue ? `, ${String(overdue)} com prazo vencido` : ''}`,
+          output: `${ticketCount(tickets.length, situacao)}${overdue ? `, ${String(overdue)} com prazo vencido` : ''}`,
           result: tickets,
         }
       },

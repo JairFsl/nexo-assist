@@ -43,10 +43,3 @@ export const HANDOFF_REASONS = [
 ] as const
 export const HandoffReasonSchema = z.enum(HANDOFF_REASONS)
 export type HandoffReason = z.infer<typeof HandoffReasonSchema>
-
-export const HANDOFF_REASON_LABELS: Readonly<Record<HandoffReason, string>> = {
-  pedido_do_funcionario: 'O funcionário pediu um analista',
-  caso_critico: 'Caso crítico',
-  chamado_vencido: 'Chamado com prazo vencido',
-  baixa_confianca: 'O agent não teve segurança para decidir',
-}

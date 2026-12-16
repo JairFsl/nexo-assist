@@ -55,7 +55,10 @@ export function scriptedModel(script: readonly ScriptedStep[]) {
   return { model, calls: () => calls }
 }
 
-export const understood = (intencao: string, confianca = 0.9): ToolCall => [
+export const understood = (
+  intencao: string,
+  certeza: 'alta' | 'media' | 'baixa' = 'alta',
+): ToolCall => [
   'registrar_entendimento',
-  { intencao, entendimento: `entendeu ${intencao}`, confianca, justificativa: 'teste' },
+  { intencao, entendimento: `entendeu ${intencao}`, certeza, justificativa: 'teste' },
 ]

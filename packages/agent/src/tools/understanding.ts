@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { IntentSchema } from '../protocol'
 import { CONFIDENCE_THRESHOLD, turnOf } from './context'
 
+const CERTAINTY = { alta: 0.9, media: 0.65, baixa: 0.3 } as const
+
 export const registrarEntendimento = createTool({
   id: 'registrar_entendimento',
   description:
@@ -10,20 +12,19 @@ export const registrarEntendimento = createTool({
   inputSchema: z.object({
     intencao: IntentSchema,
     entendimento: z.string().max(240).describe('Uma frase curta com o que o funcionário quer.'),
-    confianca: z
-      .number()
-      .min(0)
-      .max(1)
+    certeza: z
+      .enum(['alta', 'media', 'baixa'])
       .describe(
-        'Segurança de que entendeu o pedido e escolheu a ação certa (0 a 1). Perguntar o que falta é uma ação segura; use valores baixos só quando não souber como ajudar.',
+        'alta: o pedido é explícito e a ação não depende de suposição. media: você supôs algo, a mensagem tem mais de uma leitura ou você está perguntando para completar. baixa: você não sabe como ajudar.',
       ),
     justificativa: z
       .string()
       .max(400)
       .describe('Por que esta ação, citando a regra do service desk aplicada.'),
   }),
-  execute: ({ intencao, entendimento, confianca, justificativa }, context) => {
+  execute: ({ intencao, entendimento, certeza, justificativa }, context) => {
     const { recorder } = turnOf(context)
+    const confianca = CERTAINTY[certeza]
     recorder.understanding = {
       intent: intencao,
       understanding: entendimento,

@@ -8,6 +8,7 @@ import {
   formatWeekdayDateTime,
   ImpactSchema,
   isOpen,
+  normalizeSubcategory,
   PRIORITY_LABELS,
   PRIORITY_REASON_LABELS,
   REOPEN_WINDOW_DAYS,
@@ -114,7 +115,9 @@ export const montarRascunho = createTool({
       .string()
       .max(40)
       .nullable()
-      .describe('Ex.: Notebook, VPN, Outlook. null se não souber.'),
+      .describe(
+        'Em português, com acentos e inicial maiúscula, ex.: Notebook, VPN, Outlook, Conexão. null se não souber.',
+      ),
     afetados: ImpactSchema.describe(
       'individual: só o funcionário; equipe: a equipe dele; empresa: várias áreas ou a empresa.',
     ),
@@ -188,7 +191,7 @@ export const montarRascunho = createTool({
           title: input.titulo,
           description: input.descricao,
           category: input.categoria,
-          subcategory: input.subcategoria,
+          subcategory: normalizeSubcategory(input.subcategoria),
           priority: decision.priority,
           impact: input.afetados,
         },
@@ -222,7 +225,13 @@ export const proporComplemento = createTool({
     'Prepara a atualização de um chamado aberto do funcionário com uma informação nova, para ele confirmar. Use em vez de abrir chamado duplicado.',
   inputSchema: z.object({
     numero: z.string().describe('Número do chamado aberto, ex.: INC-20311.'),
-    mensagem: z.string().min(5).max(800).describe('A informação nova, escrita para o analista.'),
+    mensagem: z
+      .string()
+      .min(5)
+      .max(800)
+      .describe(
+        'Só a informação nova, escrita para o analista, sem perguntas nem pedidos ao agent.',
+      ),
   }),
   execute: async ({ numero, mensagem }, context) => {
     const turn = turnOf(context)

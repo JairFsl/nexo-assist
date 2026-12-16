@@ -147,6 +147,30 @@ export const DraftPayloadSchema = z.discriminatedUnion('kind', [
 export type DraftPayload = z.infer<typeof DraftPayloadSchema>
 export type DraftKind = DraftPayload['kind']
 
+const editable = z.string().trim().min(5).max(800)
+
+export const DraftEditSchema = z.object({
+  title: z.string().trim().min(5).max(120).optional(),
+  text: editable.optional(),
+})
+export type DraftEdit = z.infer<typeof DraftEditSchema>
+
+/** Applies an employee edit to a draft: title and description of a new ticket, or the text of an update or reopening. */
+export function editDraftPayload(payload: DraftPayload, { title, text }: DraftEdit): DraftPayload {
+  if (payload.kind === 'create') {
+    return {
+      ...payload,
+      ticket: {
+        ...payload.ticket,
+        ...(title && { title }),
+        ...(text && { description: text }),
+      },
+    }
+  }
+  if (!text) return payload
+  return payload.kind === 'update' ? { ...payload, message: text } : { ...payload, reason: text }
+}
+
 export interface Draft {
   id: number
   label: string

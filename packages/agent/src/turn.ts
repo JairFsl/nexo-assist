@@ -119,7 +119,7 @@ export class TurnRecorder {
     const step: Step = { tool, label, input, status, output, rule, retries, durationMs }
     this.steps.push(step)
     if (rule) this.rules.add(rule)
-    this.emit({ type: 'step', step })
+    this.emit({ type: 'step', step: { ...step, input: null } })
   }
 }
 
