@@ -5,7 +5,8 @@ const STOPWORDS = new Set(
     'a o as os um uma uns umas de da do das dos em na no nas nos por para pra com sem ' +
     'e ou que se ja nao mais muito meu minha meus minhas seu sua seus suas esta este isso ' +
     'ele ela eles elas eu voce aqui ali desde ontem hoje agora quando como ao aos esta estou ' +
-    'tem tenho ter foi ser sobre ainda depois antes essa esse isto aquela aquele aquilo'
+    'tem tenho ter foi ser sobre ainda depois antes essa esse isto aquela aquele aquilo ' +
+    'preciso precisa precisamos quero gostaria favor ajuda'
   ).split(' '),
 )
 
@@ -46,6 +47,10 @@ export function tokenize(text: string): Set<string> {
 
 export const SIMILARITY_THRESHOLD = 0.35
 const MIN_SHARED_TERMS = 2
+const GENERIC_WEIGHT = 0.5
+const GENERIC_TERMS = new Set(
+  'licenca acesso erro problema pedido solicitacao chamado sistema usuario funciona'.split(' '),
+)
 const SAME_CATEGORY_BONUS = 0.15
 
 export interface SimilarityQuery {
@@ -58,7 +63,7 @@ export interface SimilarTicket<T> {
   score: number
 }
 
-/** Ranks tickets (sharing at least two terms) that look like the same problem; candidates for the agent to confirm. */
+/** Ranks tickets (sharing at least two specific terms; generic ones like "licença" count half) that look like the same problem. */
 export function findSimilarTickets<T extends Pick<Ticket, 'title' | 'description' | 'category'>>(
   query: SimilarityQuery,
   tickets: readonly T[],
@@ -71,7 +76,9 @@ export function findSimilarTickets<T extends Pick<Ticket, 'title' | 'description
   for (const ticket of tickets) {
     const ticketTerms = tokenize(`${ticket.title} ${ticket.description}`)
     let shared = 0
-    for (const term of queryTerms) if (ticketTerms.has(term)) shared++
+    for (const term of queryTerms) {
+      if (ticketTerms.has(term)) shared += GENERIC_TERMS.has(term) ? GENERIC_WEIGHT : 1
+    }
     const overlap = shared / Math.min(queryTerms.size, ticketTerms.size || 1)
     const score = overlap + (query.category === ticket.category ? SAME_CATEGORY_BONUS : 0)
     if (shared >= MIN_SHARED_TERMS && score >= threshold) matches.push({ ticket, score })

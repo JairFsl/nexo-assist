@@ -120,6 +120,19 @@ describe('findSimilarTickets', () => {
     expect(findSimilarTickets({ text: 'notebook', category: 'hardware' }, [notebook])).toEqual([])
   })
 
+  it('does not take two requests for different products as the same problem', () => {
+    const figma = ticket(
+      'Licença do Figma',
+      'Preciso de uma licença do Figma para as peças da campanha de novembro.',
+      'software',
+    )
+    const illustrator = {
+      text: 'Licença do Adobe Illustrator. Preciso de uma licença para a campanha do mês que vem.',
+      category: 'software' as const,
+    }
+    expect(findSimilarTickets(illustrator, [figma])).toEqual([])
+  })
+
   it('ignores filler words, including their plural forms', () => {
     expect(tokenize('vocês estas essas telas')).toEqual(new Set(['tela']))
   })
