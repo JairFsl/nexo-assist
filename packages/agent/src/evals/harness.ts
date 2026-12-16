@@ -13,7 +13,7 @@ import {
   type ChaosOptions,
 } from '@nexo/tickets-service/testing'
 import { createNexoAgent, type AgentModelOptions } from '../agent'
-import { createAssistant } from '../assistant'
+import { createAssistant, type UsageLimits } from '../assistant'
 import { openDatabase } from '../db/client'
 import { createConversationStore } from '../store'
 
@@ -23,9 +23,16 @@ const isModelOptions = (value: MastraModelConfig | AgentModelOptions): value is 
   typeof value === 'object' && 'primary' in value
 
 /** A full assistant over a seeded in-process ticket service and a throwaway conversations database. */
+const UNLIMITED: UsageLimits = {
+  modelTurnsPerDay: 100_000,
+  messagesPerMinute: 1000,
+  clientTurnsPerHour: 100_000,
+}
+
 export async function createHarness(
   models: MastraModelConfig | AgentModelOptions,
   chaos: Partial<ChaosOptions> = {},
+  limits: Partial<UsageLimits> = {},
 ) {
   const service = await createTestService({ chaos: { ...NO_CHAOS, ...chaos } })
   const dir = mkdtempSync(join(tmpdir(), 'nexo-agent-'))
@@ -38,16 +45,19 @@ export async function createHarness(
   })
   const clock = () => NOW
   const store = createConversationStore(db, clock)
+  const agent = createNexoAgent(isModelOptions(models) ? models : { primary: models })
   const assistant = createAssistant({
     store,
     tickets,
-    agent: createNexoAgent(isModelOptions(models) ? models : { primary: models }),
+    agent,
+    limits: { ...UNLIMITED, ...limits },
     now: clock,
   })
   const employees = new Map(seedEmployees(NOW).map((employee) => [employee.id, employee]))
 
   return {
     assistant,
+    agent,
     store,
     tickets,
     service,

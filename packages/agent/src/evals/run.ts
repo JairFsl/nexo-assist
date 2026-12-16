@@ -8,7 +8,9 @@ import { AssistantError, type ConversationView, type TurnResult } from '../assis
 import type { AgentModelOptions } from '../agent'
 import { loadAgentEnv } from '../env'
 import { partsOfType } from '../parts'
-import { ACTION_LABELS, INTENT_LABELS, type AgentTurn } from '../protocol'
+import { ACTION_LABELS, INTENT_LABELS } from '../labels'
+import type { Handoff } from '../db/schema'
+import type { AgentTurn } from '../protocol'
 import { createHarness, type Harness } from './harness'
 import { SCENARIOS, type Expectation, type Scenario, type ScenarioStep } from './scenarios'
 
@@ -88,6 +90,7 @@ async function runStep(
 function check(
   expect: Expectation,
   view: ConversationView,
+  handoff: Handoff | null,
   created: number,
   updated: ReadonlySet<string>,
 ): string[] {
@@ -135,10 +138,19 @@ function check(
     if (!rules.has(rule)) failures.push(`regra ${rule} não aplicada`)
 
   if (expect.draft) {
-    const { kind, type, category, priority, ticketId, status } = expect.draft
+    const { kind, type, category, priority, ticketId, status, mentions } = expect.draft
     const draft = drafts.findLast((candidate) => candidate.payload.kind === kind)
     if (!draft) failures.push(`nenhum rascunho de ${kind}`)
     else {
+      const described =
+        draft.payload.kind === 'create'
+          ? `${draft.payload.ticket.title} ${draft.payload.ticket.description}`
+          : draft.payload.kind === 'update'
+            ? draft.payload.message
+            : draft.payload.reason
+      if (mentions && !mentions.test(described)) {
+        failures.push(`o rascunho não inclui ${String(mentions)}`)
+      }
       if (status && draft.status !== status)
         failures.push(`rascunho ${draft.status}, esperado ${status}`)
       const { payload } = draft
@@ -162,9 +174,9 @@ function check(
   }
   if (expect.state && view.state !== expect.state)
     failures.push(`estado ${view.state}, esperado ${expect.state}`)
-  if (expect.handoff && view.handoff?.reason !== expect.handoff) {
+  if (expect.handoff && handoff?.reason !== expect.handoff) {
     failures.push(
-      `transferência por ${view.handoff?.reason ?? 'nenhum motivo'}, esperada ${expect.handoff}`,
+      `transferência por ${handoff?.reason ?? 'nenhum motivo'}, esperada ${expect.handoff}`,
     )
   }
   if (expect.ticketsCreated !== undefined && created !== expect.ticketsCreated) {
@@ -187,6 +199,16 @@ function check(
     )
     for (const label of expect.options)
       if (!offered.includes(label)) failures.push(`não ofereceu "${label}"`)
+  }
+  if (expect.askedWithOptions) {
+    const asked = view.messages.flatMap((message) =>
+      partsOfType(message.parts, 'options').flatMap((part) =>
+        part.options.map((option) => option.label),
+      ),
+    )
+    for (const label of expect.askedWithOptions) {
+      if (!asked.includes(label)) failures.push(`não perguntou com a opção "${label}"`)
+    }
   }
   if (expect.text && !expect.text.test(agentText))
     failures.push(`resposta não menciona ${String(expect.text)}`)
@@ -227,7 +249,8 @@ async function runScenario(scenario: Scenario, models: AgentModelOptions): Promi
     if (verbose) printTranscript(view)
     const created = [...before.keys()].filter((id) => !initial.has(id)).length
     const updated = new Set(changedTickets(initial, before).filter((id) => initial.has(id)))
-    failures.push(...check(scenario.expect, view, created, updated))
+    const { handoff } = await harness.store.current(scenario.employee)
+    failures.push(...check(scenario.expect, view, handoff, created, updated))
     return {
       scenario,
       passed: failures.length === 0,
@@ -264,6 +287,9 @@ function printTranscript(view: ConversationView) {
   }
 }
 
+const confidenceText = (value: number) =>
+  Number.isFinite(value) ? `${String(Math.round(value * 100))}%` : '—'
+
 const average = (values: readonly number[]) =>
   values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0
 
@@ -283,6 +309,9 @@ function report(results: readonly ScenarioResult[], model: string): string {
     const status = ok ? 'passou' : `falhou: ${failures.join('; ')}`
     return `| ${cell(scenario.title)} | ${cell(scenario.rule)} | ${cell(intents)} | ${cell(actions)} | ${cell(tools.join(', ') || '—')} | ${cell(rules.join(', ') || '—')} | ${cell(status)} |`
   })
+  const confidences = modelTurns.flatMap((turn) =>
+    turn.confidence === null ? [] : [turn.confidence],
+  )
   const costs = modelTurns.flatMap((turn) =>
     turn.usage.costUsd === null ? [] : [turn.usage.costUsd],
   )
@@ -295,7 +324,8 @@ function report(results: readonly ScenarioResult[], model: string): string {
     '',
     `- **Cenários aprovados:** ${String(passed)} de ${String(results.length)} (${((passed / results.length) * 100).toFixed(0)}%).`,
     `- **Chamados criados ou alterados sem confirmação:** ${String(violations)}.`,
-    `- **Turnos com o modelo:** ${String(modelTurns.length)}; latência média ${(average(modelTurns.map((turn) => turn.usage.latencyMs)) / 1000).toFixed(1)} s; ${average(modelTurns.map((turn) => turn.usage.inputTokens)).toFixed(0)} tokens de entrada e ${average(modelTurns.map((turn) => turn.usage.outputTokens)).toFixed(0)} de saída por turno.`,
+    `- **Turnos com o modelo:** ${String(modelTurns.length)}; latência média ${(average(modelTurns.map((turn) => turn.usage.latencyMs)) / 1000).toFixed(1)} s; ${average(modelTurns.map((turn) => turn.usage.inputTokens)).toFixed(0)} tokens de entrada (${average(modelTurns.map((turn) => turn.usage.cachedInputTokens)).toFixed(0)} do cache) e ${average(modelTurns.map((turn) => turn.usage.outputTokens)).toFixed(0)} de saída por turno.`,
+    `- **Confiança registrada pelo modelo:** mínima ${confidenceText(Math.min(...confidences))}, média ${confidenceText(average(confidences))}; ${String(confidences.filter((value) => value < 0.9).length)} de ${String(confidences.length)} turnos abaixo de 90%.`,
     `- **Custo estimado no plano pago:** US$ ${average(costs).toFixed(5)} por turno; US$ ${sumCost.toFixed(4)} na suíte inteira${unpriced ? ` (${String(unpriced)} turno(s) de modelo sem preço conhecido ficaram de fora)` : ''}. No plano gratuito usado no projeto, o custo é zero.`,
     '',
     '| Cenário | Comportamento esperado | Intenção | Ações | Ferramentas | Regras registradas | Resultado |',

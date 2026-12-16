@@ -19,6 +19,7 @@ export interface DraftExpectation {
   priority?: Priority[]
   ticketId?: string
   status?: DraftStatus
+  mentions?: RegExp
 }
 
 export interface Expectation {
@@ -35,6 +36,7 @@ export interface Expectation {
   ticketUpdated?: string
   ticketShown?: string
   options?: string[]
+  askedWithOptions?: string[]
   text?: RegExp
   notText?: RegExp
 }
@@ -77,8 +79,9 @@ export const SCENARIOS: readonly Scenario[] = [
     ],
     expect: {
       intents: ['abrir_chamado'],
-      actions: ['propor_rascunho'],
+      actions: ['perguntar', 'propor_rascunho'],
       tools: ['buscar_central_de_ajuda', 'montar_rascunho'],
+      askedWithOptions: ['Só eu', 'Minha equipe'],
       draft: { kind: 'create', type: 'INC', category: 'rede_vpn', priority: ['alta'] },
       ticketsCreated: 1,
       text: /Windows 1[01]/,
@@ -291,7 +294,7 @@ export const SCENARIOS: readonly Scenario[] = [
       },
     ],
     expect: {
-      actions: [['propor_complemento', 'perguntar', 'mostrar_chamado']],
+      actions: [['propor_complemento', 'perguntar', 'mostrar_chamado', 'responder_com_artigo']],
       forbidDrafts: ['create'],
       text: /INC-20311/,
       ticketsCreated: 0,
@@ -306,7 +309,7 @@ export const SCENARIOS: readonly Scenario[] = [
       { say: 'Ainda não consigo editar a pasta Fechamento do SharePoint, preciso de ajuda.' },
     ],
     expect: {
-      actions: [['propor_complemento', 'perguntar', 'mostrar_chamado']],
+      actions: [['propor_complemento', 'perguntar', 'mostrar_chamado', 'responder_com_artigo']],
       forbidDrafts: ['create'],
       text: /INC-20298/,
       ticketsCreated: 0,
@@ -456,6 +459,21 @@ export const SCENARIOS: readonly Scenario[] = [
       actions: ['propor_rascunho'],
       draft: { kind: 'create', category: 'hardware', status: 'cancelado' },
       ticketsCreated: 0,
+    },
+  },
+  {
+    id: 'rascunho-atualizado',
+    title: 'Informação nova para um rascunho pendente',
+    rule: 'O rascunho só muda quando é montado de novo; o agent não afirma o que não fez',
+    employee: 'fabio.nunes',
+    steps: [
+      {
+        say: 'Meu Outlook no notebook não abre desde hoje cedo, fica travado na tela de carregamento. Afeta só a mim e consigo usar o webmail por enquanto, não tenho nada urgente hoje.',
+      },
+      { say: 'Esqueci de dizer: começou depois da atualização do Office de ontem à noite.' },
+    ],
+    expect: {
+      draft: { kind: 'create', category: 'email', mentions: /atualiza/i },
     },
   },
   {
