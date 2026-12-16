@@ -26,16 +26,13 @@ export function TextField({
   const errorId = `${id}-error`
 
   return (
-    <div className={cn('flex flex-col gap-2', className)}>
-      <div className="flex items-center justify-between">
-        <label htmlFor={id} className="text-ui font-medium text-ink">
-          {label}
-        </label>
-        {labelAction}
-      </div>
+    <div className={cn('grid grid-cols-[1fr_auto] items-center gap-y-2', className)}>
+      <label htmlFor={id} className="text-ui font-medium text-ink">
+        {label}
+      </label>
       <div
         className={cn(
-          'group flex h-11 items-center gap-2.5 rounded-lg bg-paper pr-2 pl-3.5 shadow-input outline -outline-offset-1 outline-stroke transition-colors',
+          'group col-span-2 flex h-11 items-center gap-2.5 rounded-lg bg-paper pr-2 pl-3.5 shadow-input outline -outline-offset-1 outline-stroke transition-colors',
           'focus-within:shadow-none focus-within:outline-[1.5px] focus-within:-outline-offset-[1.5px] focus-within:outline-cta',
           error && 'outline-danger focus-within:outline-danger',
         )}
@@ -56,8 +53,9 @@ export function TextField({
         />
         {trailing}
       </div>
+      {labelAction && <div className="col-start-2 row-start-1">{labelAction}</div>}
       {error && (
-        <p id={errorId} role="alert" className="text-label text-danger-text">
+        <p id={errorId} role="alert" className="col-span-2 text-label text-danger-text">
           {error}
         </p>
       )}

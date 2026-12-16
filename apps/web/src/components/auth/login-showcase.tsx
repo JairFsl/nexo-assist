@@ -39,7 +39,7 @@ export function LoginShowcase() {
             <div className="flex flex-col gap-1.5">
               <p className="flex items-center gap-1.5 text-label">
                 <span className="font-semibold text-white/80">Nexo Assist</span>
-                <span className="text-white/45">consultou seus chamados · criou um chamado</span>
+                <span className="text-white/60">consultou seus chamados · criou um chamado</span>
               </p>
               <p className="w-[380px] rounded-[4px_12px_12px_12px] bg-white/8 px-3.5 py-2.5 text-ui leading-normal">
                 Pronto: abri o chamado com prioridade alta. Um analista fala com você em até 4 h
